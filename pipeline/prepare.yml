@@ -1,0 +1,9 @@
+generate_env:
+  stage: prepare
+
+  script:
+    - envsubst < .env.template > .env
+
+  artifacts:
+    paths:
+      - .env

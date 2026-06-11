@@ -1,0 +1,9 @@
+variables:
+  DEPLOY_HOST: "webex-devel01.tel.de.t.meteomatics.com"
+  DEPLOY_USER: "process"
+
+default:
+  image: alpine:3.22
+
+before_script:
+  - apk add --no-cache bash openssh-client tar gzip gettext docker-cli docker-cli-compose

@@ -1,0 +1,44 @@
+deploy:
+  stage: deploy
+
+  dependencies:
+    - package_application
+
+  before_script:
+    - mkdir -p ~/.ssh
+
+    - echo "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
+    - chmod 600 ~/.ssh/id_rsa
+
+    - ssh-keyscan -H ${DEPLOY_HOST} >> ~/.ssh/known_hosts
+
+    - export PROJECT_DIR=$(echo "${CI_PROJECT_NAME}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g')
+
+  script:
+
+    - |
+      ssh ${DEPLOY_USER}@${DEPLOY_HOST} "
+      mkdir -p /home/process/webapps/${PROJECT_DIR}
+      "
+
+    - |
+      scp application.tar.gz \
+      ${DEPLOY_USER}@${DEPLOY_HOST}:/home/process/webapps/${PROJECT_DIR}/
+
+    - |
+      ssh ${DEPLOY_USER}@${DEPLOY_HOST} "
+      cd /home/process/webapps/${PROJECT_DIR}
+
+      rm -rf current
+
+      mkdir -p current
+
+      tar xzf application.tar.gz -C current
+
+      cd current
+
+      docker compose up -d --build
+      "
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

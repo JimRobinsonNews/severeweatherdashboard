@@ -1,0 +1,14 @@
+stages:
+  - validate
+  - prepare
+  - package
+  - deploy
+  - verify
+
+include:
+  - local: '.gitlab/pipeline/variables.yml'
+  - local: '.gitlab/pipeline/validate.yml'
+  - local: '.gitlab/pipeline/prepare.yml'
+  - local: '.gitlab/pipeline/package.yml'
+  - local: '.gitlab/pipeline/deploy.yml'
+  - local: '.gitlab/pipeline/verify.yml'
