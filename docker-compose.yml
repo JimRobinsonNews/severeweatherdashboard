@@ -1,0 +1,26 @@
+services:
+  idle:
+    image: alpine:3.22
+    command:
+      - sh
+      - -c
+      - |
+        trap 'exit 0' TERM INT
+        while :; do
+          sleep 3600
+        done
+
+# For apps with APP_PASSWORDS-based login, wire the file variable as a
+# Compose secret and read it from /run/secrets/app_passwords in the app.
+#
+# services:
+#   api:
+#     environment:
+#       APP_PASSWORDS_FILE: /run/secrets/app_passwords
+#     secrets:
+#       - source: app_passwords
+#         target: app_passwords
+#
+# secrets:
+#   app_passwords:
+#     file: ${APP_PASSWORDS:-./APP_PASSWORDS.example}

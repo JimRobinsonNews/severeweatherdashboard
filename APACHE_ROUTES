@@ -1,0 +1,6 @@
+# Template placeholder. Replace before deploying.
+# For frontend apps that proxy /api/ themselves, usually keep only:
+# /=FRONTEND_PORT
+/api/=API_PORT
+/admin/=ADMIN_PORT
+/=FRONTEND_PORT
