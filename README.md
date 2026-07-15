@@ -1,34 +1,47 @@
-# mm-experimental-dev-project-template
+# Severe Weather Alerts Map
 
-Template project for citizen developers to start new applications in a standardized way.
+Real-time US severe-weather monitoring: live National Weather Service alerts overlaid with
+Meteomatics weather visualization. Part of the experimental outreach series.
 
-This repository provides starter files and includes the shared CI/CD component from the catalog.
+A single Node/Express process serves the dashboard (`severe-weather-alerts.html`, a Leaflet
+map) and all `/api/*` endpoints.
 
-## Apache Routes
+## Run locally
 
-`APACHE_ROUTES` maps public Apache paths to Docker host ports. Each line uses:
-
-```text
-/path/=PORT_VARIABLE_OR_NUMBER
+```bash
+npm install
+METEOMATICS_USER=... METEOMATICS_PASSWORD=... npm start
+# open http://localhost:3000/severe-weather-alerts.html
 ```
 
-The default file is only an example and must be changed before deployment. The pipeline validates that `/` is mapped and that the resolved ports are available on the deployment host.
+## API endpoints
 
-For frontend applications that proxy API calls themselves, expose only the frontend through Apache:
+| Route | Purpose |
+|---|---|
+| `GET /api/alerts` | Live NWS active alerts (`api.weather.gov`), filtered to severe events |
+| `GET /api/wms` | Meteomatics WMS proxy (adds Basic Auth server-side) |
+| `GET /api/solar-locations` | Static list of US utility-scale solar farms |
+| `GET /api/solar-power` | Current Meteomatics solar output for key US regions |
+| `GET /api/animation` | 48-hour animated GIF of a WMS layer |
+| `GET /api/health` | Health check |
 
-```text
-/=FRONTEND_PORT
-```
+## Configuration
 
-Use a direct Apache `/api/` route only when the backend accepts the public `/api/...` prefix or the proxy layer explicitly rewrites that prefix.
+| Env var | Default | Notes |
+|---|---|---|
+| `PORT` | `3000` | Port the server listens on |
+| `METEOMATICS_USER` | `demo` | Set your real username |
+| `METEOMATICS_PASSWORD` | `testuser` | Set your real password |
 
-Recommended naming convention:
+## Data sources
 
-- `FRONTEND_PORT` for `/`
-- `API_PORT` for `/api/` only when Apache routes API traffic directly
-- `MCP_PORT` for MCP services
-- route-specific names such as `ADMIN_PORT` for additional public interfaces
+- **NWS alerts:** https://api.weather.gov/alerts/active
+- **Meteomatics weather:** authenticated WMS + time-series API
 
-## GitLab File Variables
+## Deployment
 
-Use `ENV_FILE` for runtime and deployment `.env` values. If the tool has built-in login users, use a separate `APP_PASSWORDS` GitLab `File` variable with one `username:password` pair per line. Do not put `APP_PASSWORDS` inside `ENV_FILE`.
+Deployed via the shared citizen-devs CI/CD pipeline. See [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## License
+
+MIT
