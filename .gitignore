@@ -1,0 +1,13 @@
+node_modules/
+.env
+*.log
+npm-debug.log*
+
+# Never commit deploy keys or secrets (would also fail the pipeline security-checks stage)
+weather-alerts-US
+weather-alerts-US.pub
+*.pem
+*.key
+id_ed25519*
+id_rsa*
+APP_PASSWORDS
