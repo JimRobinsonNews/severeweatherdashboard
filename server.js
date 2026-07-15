@@ -9,6 +9,12 @@ const PORT = process.env.PORT || 3000;
 app.use(express.static(__dirname));
 app.use(express.json());
 
+// Serve the dashboard at the root path (express.static has no index.html to serve,
+// so a bare GET / would otherwise 404 — which fails the Apache deploy health check).
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'severe-weather-alerts.html'));
+});
+
 // NWS Active Alerts — returns GeoJSON FeatureCollection with polygon geometry
 app.get('/api/alerts', async (req, res) => {
   try {
