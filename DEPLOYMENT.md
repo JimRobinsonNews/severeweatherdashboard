@@ -18,16 +18,15 @@ NODE_ENV=production
 EXTERNAL_DOMAIN=weather-alerts-us.meteomatics.dev
 FRONTEND_PORT=3006
 PORT=3000
-METEOMATICS_USER=<real Meteomatics username>
-METEOMATICS_PASSWORD=<real Meteomatics password>
 ```
+
+No Meteomatics credentials belong in `ENV_FILE`: each visitor enters their own at runtime.
 
 | Variable | Required | Notes |
 |---|---|---|
 | `EXTERNAL_DOMAIN` | yes | Single label under `*.meteomatics.dev` (wildcard cert matches one label only). |
 | `FRONTEND_PORT` | yes | Public host port Apache routes `/` to. Must be free on the host before deploy. |
 | `PORT` | yes | Port the app listens on inside the container (3000). |
-| `METEOMATICS_USER` / `METEOMATICS_PASSWORD` | yes | Without them the app falls back to the `demo`/`testuser` account. |
 
 - `DEPLOYING_KEY` is inherited from the `mm-experimental-ai-solutions` group — do not add it to the repo.
 - No `API_PORT` — `APACHE_ROUTES` only maps `/`; the app serves `/api/*` itself.
@@ -39,10 +38,13 @@ the Express app behind that single route, not by a direct Apache `/api/` route.
 
 ## Authentication
 
-**None.** The app ships no login. Every visitor can trigger `/api/wms`, `/api/animation`,
-and `/api/solar-power`, each of which spends real Meteomatics API credits under the
-configured account. This is a documented, accepted risk for an open outreach demo. To gate
-it, add an `APP_PASSWORDS` File variable + login (not currently implemented).
+The app has no account of its own and holds no Meteomatics credentials. Each visitor signs in
+with their **own** Meteomatics username/password (`POST /api/credentials`), which is verified
+against the Meteomatics API and kept only in server memory behind an HttpOnly, SameSite=Strict
+session cookie (8 h sliding; cleared on restart/redeploy). `/api/wms`, `/api/animation` and
+`/api/solar-power` return 401 without a session, so API credits are only ever spent on the
+visitor's own account. Login attempts are rate-limited (10 per 5 min per IP). The session
+store is per-process, so run a single replica.
 
 ## Verification (post-deploy)
 
@@ -54,8 +56,9 @@ curl -s https://weather-alerts-us.meteomatics.dev/api/alerts | head    # GeoJSON
 open  https://weather-alerts-us.meteomatics.dev/severe-weather-alerts.html
 ```
 
-Confirm the map renders, live NWS alerts load, and the Meteomatics weather overlay appears
-(overlay failing usually means bad/missing `METEOMATICS_USER`/`PASSWORD`).
+Confirm the map renders, live NWS alerts load, the API Login dialog appears, and after signing in
+with valid Meteomatics credentials the weather overlay appears (a 401 from `/api/wms` means
+not signed in; a rejected login means bad credentials).
 
 ## Rollout order
 

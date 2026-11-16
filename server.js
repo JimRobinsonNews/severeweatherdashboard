@@ -8,6 +8,115 @@ const PORT = process.env.PORT || 3000;
 // Middleware
 app.use(express.static(__dirname));
 app.use(express.json());
+app.set('trust proxy', 1);
+
+// ─── User-supplied Meteomatics credentials ───────────────────────────────────
+// Credentials are typed in by each visitor and held ONLY in server memory,
+// keyed by a random HttpOnly session cookie. They are never written to disk,
+// logged, or returned to the browser. Restarting the server signs everyone out.
+const crypto = require('crypto');
+const https = require('https');
+const SESSION_COOKIE = 'mm_session';
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours, sliding
+const sessions = new Map(); // sid -> { authHeader, user, expires }
+
+function parseCookies(req) {
+  const out = {};
+  (req.headers.cookie || '').split(';').forEach(p => {
+    const i = p.indexOf('=');
+    if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+
+function getSession(req) {
+  const sid = parseCookies(req)[SESSION_COOKIE];
+  const s = sid && sessions.get(sid);
+  if (!s) return null;
+  if (s.expires < Date.now()) { sessions.delete(sid); return null; }
+  s.expires = Date.now() + SESSION_TTL_MS;
+  return s;
+}
+
+// Middleware: endpoints that spend Meteomatics credits need a signed-in session.
+function requireCredentials(req, res, next) {
+  const s = getSession(req);
+  if (!s) return res.status(401).json({ error: 'credentials_required' });
+  req.mmAuthHeader = s.authHeader;
+  next();
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [sid, s] of sessions) if (s.expires < now) sessions.delete(sid);
+}, 10 * 60 * 1000).unref();
+
+// Light brute-force guard: max 10 attempts / 5 min per client IP
+const attempts = new Map();
+function tooManyAttempts(ip) {
+  const now = Date.now();
+  const list = (attempts.get(ip) || []).filter(t => now - t < 5 * 60 * 1000);
+  list.push(now);
+  attempts.set(ip, list);
+  return list.length > 10;
+}
+
+// Verify credentials with a tiny Meteomatics request (200 = valid, 401/403 = invalid)
+function verifyCredentials(authHeader) {
+  return new Promise((resolve, reject) => {
+    const r = https.get('https://api.meteomatics.com/now/t_2m:C/47.4,9.4/json', {
+      headers: { Authorization: authHeader }
+    }, (resp) => {
+      resp.resume();
+      resp.on('end', () => resolve(resp.statusCode));
+    });
+    r.setTimeout(15000, () => r.destroy(new Error('Timed out contacting Meteomatics')));
+    r.on('error', reject);
+  });
+}
+
+app.post('/api/credentials', async (req, res) => {
+  if (tooManyAttempts(req.ip)) return res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' });
+  const { username, password } = req.body || {};
+  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password ||
+      username.length > 200 || password.length > 200 || username.includes(':')) {
+    return res.status(400).json({ error: 'Enter a valid Meteomatics username and password.' });
+  }
+  const authHeader = 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64');
+  try {
+    const status = await verifyCredentials(authHeader);
+    if (status === 401 || status === 403) {
+      return res.status(401).json({ error: 'Meteomatics rejected these credentials.' });
+    }
+    // Only an explicit 200 proves the credentials work; anything else (429, 404,
+    // redirects, 5xx, ...) is an unverified upstream response, so no session is issued.
+    if (status !== 200) {
+      return res.status(502).json({ error: `Could not verify credentials: unexpected response from Meteomatics (${status}). Try again later.` });
+    }
+  } catch (e) {
+    return res.status(502).json({ error: 'Could not reach the Meteomatics API.' });
+  }
+  const prev = parseCookies(req)[SESSION_COOKIE];
+  if (prev) sessions.delete(prev);
+  const sid = crypto.randomBytes(32).toString('hex');
+  sessions.set(sid, { authHeader, user: username, expires: Date.now() + SESSION_TTL_MS });
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader('Set-Cookie',
+    `${SESSION_COOKIE}=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}${secure ? '; Secure' : ''}`);
+  res.json({ ok: true, user: username });
+});
+
+app.get('/api/credentials', (req, res) => {
+  const s = getSession(req);
+  res.json({ authenticated: !!s, user: s ? s.user : null });
+});
+
+app.delete('/api/credentials', (req, res) => {
+  const sid = parseCookies(req)[SESSION_COOKIE];
+  if (sid) sessions.delete(sid);
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+  res.json({ ok: true });
+});
 
 // Serve the dashboard at the root path (express.static has no index.html to serve,
 // so a bare GET / would otherwise 404 — which fails the Apache deploy health check).
@@ -23,7 +132,7 @@ app.get('/api/alerts', async (req, res) => {
 
     const data = await new Promise((resolve, reject) => {
       https.get(url, {
-        headers: { 'User-Agent': 'SevereWeatherApp/1.0 (jrobinson@meteomatics.com)', Accept: 'application/geo+json' }
+        headers: { 'User-Agent': 'SevereWeatherApp/1.0', Accept: 'application/geo+json' }
       }, (resp) => {
         let body = '';
         resp.on('data', c => body += c);
@@ -48,12 +157,9 @@ app.get('/api/alerts', async (req, res) => {
   }
 });
 
-// WMS proxy — adds Basic Auth server-side so the browser never needs credentials
-app.get('/api/wms', async (req, res) => {
+// WMS proxy — adds the visitor's Basic Auth server-side so tiles never carry credentials
+app.get('/api/wms', requireCredentials, async (req, res) => {
   try {
-    const meteomaticsUser = process.env.METEOMATICS_USER || 'demo';
-    const meteomaticsPass = process.env.METEOMATICS_PASSWORD || 'testuser';
-    const credentials = Buffer.from(`${meteomaticsUser}:${meteomaticsPass}`).toString('base64');
 
     const query = { ...req.query };
     if (!query.TIME && !query.time) {
@@ -66,9 +172,8 @@ app.get('/api/wms', async (req, res) => {
     const targetUrl = `https://api.meteomatics.com/wms?${params}`;
     console.log('WMS proxy →', targetUrl);
 
-    const https = require('https');
     const proxyReq = https.get(targetUrl, {
-      headers: { Authorization: `Basic ${credentials}` }
+      headers: { Authorization: req.mmAuthHeader }
     }, (proxyRes) => {
       console.log('WMS proxy ←', proxyRes.statusCode);
       if (proxyRes.statusCode !== 200) {
@@ -192,11 +297,8 @@ app.get('/api/solar-locations', (req, res) => {
 });
 
 // Current solar power output from Meteomatics for key US solar regions
-app.get('/api/solar-power', async (req, res) => {
+app.get('/api/solar-power', requireCredentials, async (req, res) => {
   try {
-    const meteomaticsUser = process.env.METEOMATICS_USER || 'demo';
-    const meteomaticsPass = process.env.METEOMATICS_PASSWORD || 'testuser';
-    const credentials = Buffer.from(`${meteomaticsUser}:${meteomaticsPass}`).toString('base64');
 
     const regions = [
       { name: 'Mojave Desert, CA',   lat: 35.05,  lon: -117.50 },
@@ -215,9 +317,8 @@ app.get('/api/solar-power', async (req, res) => {
     const param = 'solar_power_installed_capacity_1_tilt_25_orientation_180_tracking_type_fixed:kW';
     const url = `https://api.meteomatics.com/${timeStr}/${param}/${locStr}/json`;
 
-    const https = require('https');
     const data = await new Promise((resolve, reject) => {
-      https.get(url, { headers: { Authorization: `Basic ${credentials}` } }, (resp) => {
+      https.get(url, { headers: { Authorization: req.mmAuthHeader } }, (resp) => {
         let body = '';
         resp.on('data', c => body += c);
         resp.on('end', () => { try { resolve(JSON.parse(body)); } catch (e) { reject(e); } });
@@ -272,7 +373,7 @@ async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
   const fetchTile = (z, x, y) => new Promise((resolve, reject) => {
     const sub = ['a','b','c'][Math.abs(x + y) % 3];
     https.get(`https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`, {
-      headers: { 'User-Agent': 'SevereWeatherApp/1.0 (jrobinson@meteomatics.com)' }
+      headers: { 'User-Agent': 'SevereWeatherApp/1.0' }
     }, (resp) => {
       const chunks = [];
       resp.on('data', c => chunks.push(c));
@@ -308,7 +409,7 @@ async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
 }
 
 // 48-hour animated GIF of a WMS layer
-app.get('/api/animation', async (req, res) => {
+app.get('/api/animation', requireCredentials, async (req, res) => {
   const {
     layer   = 'precip_1h:mm',
     source  = 'mm-us1k',
@@ -320,10 +421,6 @@ app.get('/api/animation', async (req, res) => {
     delay   = 12  // centiseconds per frame (12 = ~8 fps)
   } = req.query;
 
-  const meteomaticsUser = process.env.METEOMATICS_USER || 'demo';
-  const meteomaticsPass = process.env.METEOMATICS_PASSWORD || 'testuser';
-  const credentials = Buffer.from(`${meteomaticsUser}:${meteomaticsPass}`).toString('base64');
-  const https = require('https');
   const { createCanvas, loadImage } = require('canvas');
   const GifEncoder = require('gif-encoder-2');
 
@@ -337,7 +434,7 @@ app.get('/api/animation', async (req, res) => {
       TIME: isoTime, ...(source !== 'mix' ? { source } : {})
     });
     https.get(`https://api.meteomatics.com/wms?${params}`, {
-      headers: { Authorization: `Basic ${credentials}` }
+      headers: { Authorization: req.mmAuthHeader }
     }, (resp) => {
       const chunks = [];
       resp.on('data', c => chunks.push(c));

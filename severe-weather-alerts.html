@@ -385,6 +385,32 @@
       backdrop-filter: blur(4px);
     }
 
+    .login-overlay {
+      position: fixed; inset: 0; z-index: 5000;
+      display: none; align-items: center; justify-content: center;
+      background: rgba(5, 8, 20, 0.78); backdrop-filter: blur(4px);
+    }
+    .login-overlay.open { display: flex; }
+    .login-card {
+      width: 360px; max-width: calc(100vw - 32px);
+      background: #131830; border: 1px solid #2a3050; border-radius: 10px;
+      padding: 24px; color: #e2e8f0; box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    }
+    .login-card h3 { margin: 0 0 6px; font-size: 18px; }
+    .login-card p { margin: 0 0 16px; font-size: 12.5px; color: #94a3b8; line-height: 1.5; }
+    .login-card label { display: block; font-size: 12px; margin: 10px 0 4px; color: #cbd5e1; }
+    .login-card input {
+      width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 14px;
+      background: #0b0f20; border: 1px solid #2a3050; border-radius: 6px; color: #fff;
+    }
+    .login-card input:focus { outline: none; border-color: #3b82f6; }
+    .login-card button[type=submit] {
+      width: 100%; margin-top: 16px; padding: 10px; font-size: 14px; font-weight: 600;
+      background: #3b82f6; border: 0; border-radius: 6px; color: #fff; cursor: pointer;
+    }
+    .login-card button[type=submit]:disabled { opacity: 0.6; cursor: default; }
+    .login-error { min-height: 18px; margin-top: 10px; font-size: 12.5px; color: #f87171; }
+
     .control-btn:hover {
       background: rgba(0, 0, 0, 0.8);
       border-color: #3b82f6;
@@ -529,7 +555,26 @@
         <button class="control-btn" id="gifBtn" title="Download 48-hour animated GIF">
           <i class="fas fa-film"></i> <span id="gifBtnLabel">48h GIF</span>
         </button>
+        <button class="control-btn" id="authBtn" title="Meteomatics API credentials">
+          <i class="fas fa-key"></i> <span id="authBtnLabel">API Login</span>
+        </button>
       </div>
+    </div>
+
+    <div class="login-overlay" id="loginOverlay">
+      <form class="login-card" id="loginForm" autocomplete="on">
+        <h3><i class="fas fa-key"></i> Meteomatics API login</h3>
+        <p>Enter your own Meteomatics API credentials to load the weather layers. They are
+           sent over HTTPS to this app's server, kept only in memory for your session, and are
+           never stored on disk or in your browser.</p>
+        <label for="mmUser">Username</label>
+        <input id="mmUser" name="username" type="text" autocomplete="username" required>
+        <label for="mmPass">Password</label>
+        <input id="mmPass" name="password" type="password" autocomplete="current-password" required>
+        <div class="login-error" id="loginError" role="alert"></div>
+        <button type="submit" id="loginSubmit">Sign in</button>
+        <button type="button" id="loginCancel" class="control-btn" style="margin-top:8px;width:100%;justify-content:center;">Continue without weather layers</button>
+      </form>
     </div>
 
     <div class="sidebar">
@@ -675,10 +720,11 @@
         this.init();
         this.setupEventListeners();
         this.initDragOrder();
+        this.authenticated = false;
         this.fetchAlerts();
         this.initWeatherLayers();
         this.initSolarLayer();
-        this.fetchSolarPower();
+        this.setupAuth();
 
         // Auto-refresh every 5 minutes
         this.refreshInterval = setInterval(() => this.fetchAlerts(), 5 * 60 * 1000);
@@ -829,6 +875,7 @@
 
         fetch(`/api/animation?${params}`)
           .then(r => {
+            if (r.status === 401) { this.onSignedOut(); throw new Error('Sign in with your Meteomatics credentials first'); }
             if (!r.ok) throw new Error(`Server error ${r.status}`);
             return r.blob();
           })
@@ -1059,6 +1106,89 @@
         });
       }
 
+      // ── Meteomatics credentials (typed by the user; held server-side) ──
+      async setupAuth() {
+        const overlay = document.getElementById('loginOverlay');
+        const form = document.getElementById('loginForm');
+        const errEl = document.getElementById('loginError');
+        const submit = document.getElementById('loginSubmit');
+
+        document.getElementById('authBtn').addEventListener('click', async () => {
+          if (this.authenticated) {
+            await fetch('/api/credentials', { method: 'DELETE' });
+            this.onSignedOut();
+          } else {
+            this.showLogin();
+          }
+        });
+        document.getElementById('loginCancel').addEventListener('click', () => overlay.classList.remove('open'));
+
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          errEl.textContent = '';
+          submit.disabled = true;
+          submit.textContent = 'Checking…';
+          try {
+            const r = await fetch('/api/credentials', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                username: document.getElementById('mmUser').value.trim(),
+                password: document.getElementById('mmPass').value
+              })
+            });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(data.error || `Login failed (${r.status})`);
+            document.getElementById('mmPass').value = '';
+            overlay.classList.remove('open');
+            this.onSignedIn(data.user);
+          } catch (err) {
+            errEl.textContent = err.message;
+          } finally {
+            submit.disabled = false;
+            submit.textContent = 'Sign in';
+          }
+        });
+
+        try {
+          const s = await fetch('/api/credentials').then(r => r.json());
+          if (s.authenticated) return this.onSignedIn(s.user);
+        } catch (_) {}
+        this.showLogin();
+      }
+
+      showLogin(message) {
+        document.getElementById('loginError').textContent = message || '';
+        document.getElementById('loginOverlay').classList.add('open');
+        setTimeout(() => document.getElementById('mmUser').focus(), 50);
+      }
+
+      onSignedIn(user) {
+        this.authenticated = true;
+        document.getElementById('authBtnLabel').textContent = `Sign out (${user})`;
+        // (Re)load everything that needs Meteomatics access
+        ['precipitation', 'wind'].forEach(key => {
+          const l = this.weatherLayers[key];
+          if (!l) return;
+          if (this.activeLayers[key] && !this.map.hasLayer(l)) l.addTo(this.map);
+          else if (this.map.hasLayer(l)) l.redraw();
+        });
+        this.applyLayerOrder();
+        this.fetchSolarPower();
+      }
+
+      onSignedOut() {
+        this.authenticated = false;
+        document.getElementById('authBtnLabel').textContent = 'API Login';
+        Object.values(this.weatherLayers).forEach(l => {
+          if (l && this.map.hasLayer(l)) this.map.removeLayer(l);
+        });
+        clearTimeout(this.solarTimer);
+        document.getElementById('solar-card-body').innerHTML =
+          '<div class="solar-region"><span class="solar-region-name" style="color:#94a3b8;">Sign in to load</span></div>';
+        this.showLogin();
+      }
+
       initWeatherLayers() {
         // Create TileLayer.WMS for Meteomatics weather data
         // Using authenticated WMS endpoint
@@ -1089,10 +1219,8 @@
         this.weatherLayers.precipitation = precipLayer;
         this.weatherLayers.wind = windLayer;
 
-        // Add precipitation layer by default
-        if (this.activeLayers.precipitation) {
-          precipLayer.addTo(this.map);
-        }
+        // Weather layers are added to the map in onSignedIn(), once the user has
+        // supplied their Meteomatics credentials.
       }
 
       setModel(model) {
@@ -1180,6 +1308,12 @@
       toggleLayer(layer, enabled) {
         this.activeLayers[layer] = enabled;
 
+        // Weather layers need Meteomatics credentials; prompt, and add on sign-in
+        if (enabled && !this.authenticated && (layer === 'precipitation' || layer === 'wind')) {
+          this.showLogin('Sign in with your Meteomatics credentials to show weather layers.');
+          return;
+        }
+
         if (layer === 'precipitation') {
           if (enabled && !this.map.hasLayer(this.weatherLayers.precipitation)) {
             this.weatherLayers.precipitation.addTo(this.map);
@@ -1249,7 +1383,9 @@
         const body = document.getElementById('solar-card-body');
         const timeEl = document.getElementById('solar-card-time');
         try {
-          const data = await fetch('/api/solar-power').then(r => r.json());
+          const resp = await fetch('/api/solar-power');
+          if (resp.status === 401) { this.onSignedOut(); return; }
+          const data = await resp.json();
           const t = new Date(data.timestamp);
           timeEl.textContent = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -1265,7 +1401,8 @@
           }).join('');
 
           // Refresh every 30 minutes
-          setTimeout(() => this.fetchSolarPower(), 30 * 60 * 1000);
+          clearTimeout(this.solarTimer);
+          this.solarTimer = setTimeout(() => this.fetchSolarPower(), 30 * 60 * 1000);
         } catch (err) {
           console.error('Solar power fetch failed:', err);
           body.innerHTML = `<div class="solar-region"><span class="solar-region-name" style="color:#ef4444;">Unavailable</span></div>`;

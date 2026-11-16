@@ -16,7 +16,11 @@ RUN apk add --no-cache \
     pixman-dev
 
 COPY package*.json ./
-RUN npm ci --only=production
+# The runtime only needs `node`; remove the base image's bundled npm afterwards so its
+# vendored deps (e.g. tar) don't trip the pipeline's CRITICAL-CVE image scan.
+RUN npm ci --only=production \
+    && npm cache clean --force \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 COPY . .
 EXPOSE 3000
