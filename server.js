@@ -88,7 +88,11 @@ app.post('/api/credentials', async (req, res) => {
     if (status === 401 || status === 403) {
       return res.status(401).json({ error: 'Meteomatics rejected these credentials.' });
     }
-    if (status >= 500) return res.status(502).json({ error: `Meteomatics API unavailable (${status}).` });
+    // Only an explicit 200 proves the credentials work; anything else (429, 404,
+    // redirects, 5xx, ...) is an unverified upstream response, so no session is issued.
+    if (status !== 200) {
+      return res.status(502).json({ error: `Could not verify credentials: unexpected response from Meteomatics (${status}). Try again later.` });
+    }
   } catch (e) {
     return res.status(502).json({ error: 'Could not reach the Meteomatics API.' });
   }
