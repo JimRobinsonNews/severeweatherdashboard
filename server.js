@@ -345,7 +345,11 @@ app.get('/api/solar-power', requireCredentials, async (req, res) => {
   }
 });
 
-// Fetch and stitch Carto Dark Matter tiles into a canvas cropped to a lat/lon bbox
+const BASEMAP_TILE_URL = process.env.BASEMAP_TILE_URL ||
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+const BASEMAP_ATTRIBUTION = process.env.BASEMAP_ATTRIBUTION || 'Basemap © Esri';
+
+// Fetch and stitch basemap tiles into a canvas cropped to a lat/lon bbox
 async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
   const https = require('https');
   const { createCanvas, loadImage } = require('canvas');
@@ -370,11 +374,17 @@ async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
   const tl = latLonToTile(maxLat, minLon);
   const br = latLonToTile(minLat, maxLon);
 
+  // Carto's free basemap tiles now return "API KEY REQUIRED" watermark tiles, so the
+  // default is Esri's keyless light-gray canvas. Override with BASEMAP_TILE_URL
+  // (placeholders {z} {x} {y}) to use another provider, e.g. one with your own key.
+  const tileUrl = (z, x, y) => BASEMAP_TILE_URL
+    .replace('{z}', z).replace('{x}', x).replace('{y}', y);
+
   const fetchTile = (z, x, y) => new Promise((resolve, reject) => {
-    const sub = ['a','b','c'][Math.abs(x + y) % 3];
-    https.get(`https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`, {
+    https.get(tileUrl(z, x, y), {
       headers: { 'User-Agent': 'SevereWeatherApp/1.0' }
     }, (resp) => {
+      if (resp.statusCode !== 200) { resp.resume(); return reject(new Error(`basemap tile ${resp.statusCode}`)); }
       const chunks = [];
       resp.on('data', c => chunks.push(c));
       resp.on('end', () => resolve(Buffer.concat(chunks)));
@@ -488,6 +498,15 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
       ctx.fillRect(8, H - 28, 220, 22);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(frameTime.toUTCString().slice(0, 25), 12, H - 11);
+
+      // Basemap attribution (bottom-right)
+      ctx.font = '11px sans-serif';
+      const aw = ctx.measureText(BASEMAP_ATTRIBUTION).width + 12;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(W - aw - 8, H - 24, aw, 18);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(BASEMAP_ATTRIBUTION, W - aw - 2, H - 11);
+      ctx.font = 'bold 14px sans-serif';
 
       encoder.addFrame(ctx);
       console.log(`Frame ${i + 1}/${N} OK`);
