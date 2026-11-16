@@ -38,10 +38,10 @@ export need one.
 | Env var | Default | Notes |
 |---|---|---|
 | `PORT` | `3000` | Port the server listens on |
-
-Meteomatics credentials are **not** configured via environment variables; users enter them in the UI.
 | `BASEMAP_TILE_URL` | Esri World Light Gray | Optional. Raster tile URL template (`{z}` `{x}` `{y}`) for the GIF export basemap. Carto's free tiles now require an API key. |
 | `BASEMAP_ATTRIBUTION` | `Basemap © Esri` | Attribution text drawn on the GIF; update it if you change the tile source. |
+
+Meteomatics credentials are **not** configured via environment variables; users enter them in the UI.
 
 ## Data sources
 
