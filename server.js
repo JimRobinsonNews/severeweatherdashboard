@@ -346,7 +346,7 @@ app.get('/api/solar-power', requireCredentials, async (req, res) => {
 });
 
 const BASEMAP_TILE_URL = process.env.BASEMAP_TILE_URL ||
-  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
 const BASEMAP_ATTRIBUTION = process.env.BASEMAP_ATTRIBUTION || 'Basemap © Esri';
 
 // Fetch and stitch basemap tiles into a canvas cropped to a lat/lon bbox
@@ -375,7 +375,7 @@ async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
   const br = latLonToTile(minLat, maxLon);
 
   // Carto's free basemap tiles now return "API KEY REQUIRED" watermark tiles, so the
-  // default is Esri's keyless light-gray canvas. Override with BASEMAP_TILE_URL
+  // default is Esri's keyless dark-gray canvas (matches the dark on-screen map). Override with BASEMAP_TILE_URL
   // (placeholders {z} {x} {y}) to use another provider, e.g. one with your own key.
   const tileUrl = (z, x, y) => BASEMAP_TILE_URL
     .replace('{z}', z).replace('{x}', x).replace('{y}', y);
@@ -465,16 +465,30 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
   res.setHeader('Content-Type', 'image/gif');
   res.setHeader('Content-Disposition', `attachment; filename="weather-${layer}-48h.gif"`);
 
-  const encoder = new GifEncoder(W, H);
+  // Octree quantiser keeps small isolated colours (the logo's turquoise) that the
+  // default neuquant averages into the surrounding blues.
+  const encoder = new GifEncoder(W, H, 'octree');
   encoder.setDelay(parseInt(delay) * 10);
   encoder.setRepeat(0);
-  encoder.setQuality(10);
   encoder.createReadStream().pipe(res);
   encoder.start();
 
   // Build basemap once — reused for every frame
   console.log('Building basemap...');
   const basemap = await buildBasemap(minLat, minLon, maxLat, maxLon, W, H);
+
+  // Meteomatics logo (top-right), rasterised once at the exact size we draw it so it
+  // stays sharp. The SVG ships in mm units, so rewrite width/height to pixels.
+  let logo = null;
+  try {
+    const lw = Math.max(110, Math.round(W * 0.16));
+    const lh = Math.round(lw * 34.0157 / 96.378);
+    const svg = require('fs').readFileSync(path.join(__dirname, 'meteomatics-logo.svg'), 'utf8')
+      .replace('width="34mm"', `width="${lw}"`).replace('height="12mm"', `height="${lh}"`);
+    logo = { img: await loadImage(Buffer.from(svg)), w: lw, h: lh };
+  } catch (e) {
+    console.error('Logo load failed:', e.message);
+  }
 
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext('2d');
@@ -492,6 +506,14 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
       ctx.globalAlpha = 0.75;
       ctx.drawImage(img, 0, 0, W, H);
       ctx.globalAlpha = 1;
+
+      // Logo, top-right, on a dark pill so it reads over any basemap
+      if (logo) {
+        const pad = 8, m = 8;
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(W - logo.w - 2 * pad - m, m, logo.w + 2 * pad, logo.h + 2 * pad);
+        ctx.drawImage(logo.img, W - logo.w - pad - m, m + pad, logo.w, logo.h);
+      }
 
       // Timestamp label
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
