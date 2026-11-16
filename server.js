@@ -345,8 +345,19 @@ app.get('/api/solar-power', requireCredentials, async (req, res) => {
   }
 });
 
-const BASEMAP_TILE_URL = process.env.BASEMAP_TILE_URL ||
-  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+// Carto's free basemap tiles now return "API KEY REQUIRED" watermark tiles, so the GIF
+// basemap is built from Esri's keyless dark layers: dark-gray base + dark hillshade
+// (terrain relief) + dark-gray reference (borders, roads, place names).
+// Set BASEMAP_TILE_URL (placeholders {z} {x} {y}) to replace the whole stack with a single
+// tile source of your own, e.g. one that needs an API key.
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
+const BASEMAP_LAYERS = process.env.BASEMAP_TILE_URL
+  ? [{ url: process.env.BASEMAP_TILE_URL, alpha: 1 }]
+  : [
+      { url: `${ESRI}/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`, alpha: 1 },
+      { url: `${ESRI}/Elevation/World_Hillshade_Dark/MapServer/tile/{z}/{y}/{x}`, alpha: 1, blend: 'overlay' },
+      { url: `${ESRI}/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, alpha: 1 },
+    ];
 const BASEMAP_ATTRIBUTION = process.env.BASEMAP_ATTRIBUTION || 'Basemap © Esri';
 
 // Fetch and stitch basemap tiles into a canvas cropped to a lat/lon bbox
@@ -374,14 +385,9 @@ async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
   const tl = latLonToTile(maxLat, minLon);
   const br = latLonToTile(minLat, maxLon);
 
-  // Carto's free basemap tiles now return "API KEY REQUIRED" watermark tiles, so the
-  // default is Esri's keyless dark-gray canvas (matches the dark on-screen map). Override with BASEMAP_TILE_URL
-  // (placeholders {z} {x} {y}) to use another provider, e.g. one with your own key.
-  const tileUrl = (z, x, y) => BASEMAP_TILE_URL
-    .replace('{z}', z).replace('{x}', x).replace('{y}', y);
-
-  const fetchTile = (z, x, y) => new Promise((resolve, reject) => {
-    https.get(tileUrl(z, x, y), {
+  const fetchTile = (template, z, x, y) => new Promise((resolve, reject) => {
+    const url = template.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+    https.get(url, {
       headers: { 'User-Agent': 'SevereWeatherApp/1.0' }
     }, (resp) => {
       if (resp.statusCode !== 200) { resp.resume(); return reject(new Error(`basemap tile ${resp.statusCode}`)); }
@@ -398,16 +404,26 @@ async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
   sCtx.fillStyle = '#0d1117';
   sCtx.fillRect(0, 0, stitchW, stitchH);
 
-  const fetches = [];
-  for (let tx = tl.x; tx <= br.x; tx++) {
-    for (let ty = tl.y; ty <= br.y; ty++) {
-      const px = (tx - tl.x) * TILE, py = (ty - tl.y) * TILE;
-      fetches.push(fetchTile(ZOOM, tx, ty).then(async buf => {
-        try { sCtx.drawImage(await loadImage(buf), px, py); } catch (_) {}
-      }).catch(() => {}));
+  // Fetch every layer's tiles in parallel, then composite them in layer order
+  const layerTiles = await Promise.all(BASEMAP_LAYERS.map(async layer => {
+    const jobs = [];
+    for (let tx = tl.x; tx <= br.x; tx++) {
+      for (let ty = tl.y; ty <= br.y; ty++) {
+        const px = (tx - tl.x) * TILE, py = (ty - tl.y) * TILE;
+        jobs.push(fetchTile(layer.url, ZOOM, tx, ty)
+          .then(async buf => ({ px, py, img: await loadImage(buf) }))
+          .catch(() => null));
+      }
     }
-  }
-  await Promise.all(fetches);
+    return (await Promise.all(jobs)).filter(Boolean);
+  }));
+  BASEMAP_LAYERS.forEach((layer, i) => {
+    sCtx.globalAlpha = layer.alpha;
+    sCtx.globalCompositeOperation = layer.blend || 'source-over';
+    layerTiles[i].forEach(t => sCtx.drawImage(t.img, t.px, t.py));
+  });
+  sCtx.globalAlpha = 1;
+  sCtx.globalCompositeOperation = 'source-over';
 
   // Crop stitch to exact bbox, scale to output dimensions
   const sx = lonToPx(minLon, tl.x), sy = latToPx(maxLat, tl.y);
