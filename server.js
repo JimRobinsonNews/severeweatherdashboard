@@ -507,12 +507,10 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
       ctx.drawImage(img, 0, 0, W, H);
       ctx.globalAlpha = 1;
 
-      // Logo, top-right, on a dark pill so it reads over any basemap
+      // Logo, top-right
       if (logo) {
-        const pad = 8, m = 8;
-        ctx.fillStyle = 'rgba(0,0,0,0.6)';
-        ctx.fillRect(W - logo.w - 2 * pad - m, m, logo.w + 2 * pad, logo.h + 2 * pad);
-        ctx.drawImage(logo.img, W - logo.w - pad - m, m + pad, logo.w, logo.h);
+        const m = 16;
+        ctx.drawImage(logo.img, W - logo.w - m, m, logo.w, logo.h);
       }
 
       // Timestamp label
