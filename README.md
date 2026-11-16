@@ -10,19 +10,27 @@ map) and all `/api/*` endpoints.
 
 ```bash
 npm install
-METEOMATICS_USER=... METEOMATICS_PASSWORD=... npm start
+npm start
 # open http://localhost:3000/severe-weather-alerts.html
 ```
+
+On load the app asks for your own Meteomatics API username and password (the **API Login**
+button reopens the dialog; it doubles as **Sign out**). Credentials are verified against the
+Meteomatics API, then held only in server memory for the session (8 h sliding, HttpOnly
+cookie). They are never stored on disk or in the browser, and no credentials are baked into
+the deployment. NWS alerts load without a login; weather layers, solar output and the GIF
+export need one.
 
 ## API endpoints
 
 | Route | Purpose |
 |---|---|
 | `GET /api/alerts` | Live NWS active alerts (`api.weather.gov`), filtered to severe events |
-| `GET /api/wms` | Meteomatics WMS proxy (adds Basic Auth server-side) |
+| `POST/GET/DELETE /api/credentials` | Sign in / session status / sign out (user-supplied Meteomatics credentials) |
+| `GET /api/wms` | Meteomatics WMS proxy (uses the signed-in user's credentials; 401 if none) |
 | `GET /api/solar-locations` | Static list of US utility-scale solar farms |
-| `GET /api/solar-power` | Current Meteomatics solar output for key US regions |
-| `GET /api/animation` | 48-hour animated GIF of a WMS layer |
+| `GET /api/solar-power` | Current Meteomatics solar output for key US regions (login required) |
+| `GET /api/animation` | 48-hour animated GIF of a WMS layer (login required) |
 | `GET /api/health` | Health check |
 
 ## Configuration
@@ -30,8 +38,8 @@ METEOMATICS_USER=... METEOMATICS_PASSWORD=... npm start
 | Env var | Default | Notes |
 |---|---|---|
 | `PORT` | `3000` | Port the server listens on |
-| `METEOMATICS_USER` | `demo` | Set your real username |
-| `METEOMATICS_PASSWORD` | `testuser` | Set your real password |
+
+Meteomatics credentials are **not** configured via environment variables; users enter them in the UI.
 
 ## Data sources
 
