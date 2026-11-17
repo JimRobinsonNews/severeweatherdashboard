@@ -812,6 +812,24 @@
         document.getElementById('gifBtn').addEventListener('click', () => this.downloadGif());
       }
 
+      // Stamp the Meteomatics logo in the top-right corner
+      drawLogo(canvas, cssWidth) {
+        return new Promise(resolve => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const s = canvas.width / cssWidth;           // CSS px -> canvas px
+              const w = 150 * s, h = w * 34.0157 / 96.378;  // logo aspect ratio
+              const m = 16 * s;
+              canvas.getContext('2d').drawImage(img, canvas.width - w - m, m, w, h);
+            } catch (e) { console.error('Logo draw failed:', e); }
+            resolve();
+          };
+          img.onerror = () => resolve();
+          img.src = '/meteomatics-logo.svg';
+        });
+      }
+
       takeSnapshot() {
         const mapEl = document.getElementById('map');
         const controls = mapEl.querySelector('.controls-top-left');
@@ -840,8 +858,9 @@
           popupEls.forEach(el => { el.style.background = el.dataset.ph || ''; el.style.boxShadow = el.dataset.ps || ''; });
         };
 
-        html2canvas(mapEl, { useCORS: true, allowTaint: true, logging: false, scrollX: 0, scrollY: 0 }).then(canvas => {
+        html2canvas(mapEl, { useCORS: true, allowTaint: true, logging: false, scrollX: 0, scrollY: 0 }).then(async canvas => {
           restore();
+          await this.drawLogo(canvas, mapEl.offsetWidth);
 
           const a = document.createElement('a');
           a.download = `weather-alert-${new Date().toISOString().slice(0,16).replace('T','-')}.png`;

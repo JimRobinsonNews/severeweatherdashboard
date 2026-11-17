@@ -345,7 +345,22 @@ app.get('/api/solar-power', requireCredentials, async (req, res) => {
   }
 });
 
-// Fetch and stitch Carto Dark Matter tiles into a canvas cropped to a lat/lon bbox
+// Carto's free basemap tiles now return "API KEY REQUIRED" watermark tiles, so the GIF
+// basemap is built from Esri's keyless dark layers: dark-gray base + dark hillshade
+// (terrain relief) + dark-gray reference (borders, roads, place names).
+// Set BASEMAP_TILE_URL (placeholders {z} {x} {y}) to replace the whole stack with a single
+// tile source of your own, e.g. one that needs an API key.
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
+const BASEMAP_LAYERS = process.env.BASEMAP_TILE_URL
+  ? [{ url: process.env.BASEMAP_TILE_URL, alpha: 1 }]
+  : [
+      { url: `${ESRI}/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`, alpha: 1 },
+      { url: `${ESRI}/Elevation/World_Hillshade_Dark/MapServer/tile/{z}/{y}/{x}`, alpha: 1, blend: 'overlay' },
+      { url: `${ESRI}/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, alpha: 1 },
+    ];
+const BASEMAP_ATTRIBUTION = process.env.BASEMAP_ATTRIBUTION || 'Basemap © Esri';
+
+// Fetch and stitch basemap tiles into a canvas cropped to a lat/lon bbox
 async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
   const https = require('https');
   const { createCanvas, loadImage } = require('canvas');
@@ -370,11 +385,12 @@ async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
   const tl = latLonToTile(maxLat, minLon);
   const br = latLonToTile(minLat, maxLon);
 
-  const fetchTile = (z, x, y) => new Promise((resolve, reject) => {
-    const sub = ['a','b','c'][Math.abs(x + y) % 3];
-    https.get(`https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`, {
+  const fetchTile = (template, z, x, y) => new Promise((resolve, reject) => {
+    const url = template.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+    https.get(url, {
       headers: { 'User-Agent': 'SevereWeatherApp/1.0' }
     }, (resp) => {
+      if (resp.statusCode !== 200) { resp.resume(); return reject(new Error(`basemap tile ${resp.statusCode}`)); }
       const chunks = [];
       resp.on('data', c => chunks.push(c));
       resp.on('end', () => resolve(Buffer.concat(chunks)));
@@ -388,16 +404,26 @@ async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
   sCtx.fillStyle = '#0d1117';
   sCtx.fillRect(0, 0, stitchW, stitchH);
 
-  const fetches = [];
-  for (let tx = tl.x; tx <= br.x; tx++) {
-    for (let ty = tl.y; ty <= br.y; ty++) {
-      const px = (tx - tl.x) * TILE, py = (ty - tl.y) * TILE;
-      fetches.push(fetchTile(ZOOM, tx, ty).then(async buf => {
-        try { sCtx.drawImage(await loadImage(buf), px, py); } catch (_) {}
-      }).catch(() => {}));
+  // Fetch every layer's tiles in parallel, then composite them in layer order
+  const layerTiles = await Promise.all(BASEMAP_LAYERS.map(async layer => {
+    const jobs = [];
+    for (let tx = tl.x; tx <= br.x; tx++) {
+      for (let ty = tl.y; ty <= br.y; ty++) {
+        const px = (tx - tl.x) * TILE, py = (ty - tl.y) * TILE;
+        jobs.push(fetchTile(layer.url, ZOOM, tx, ty)
+          .then(async buf => ({ px, py, img: await loadImage(buf) }))
+          .catch(() => null));
+      }
     }
-  }
-  await Promise.all(fetches);
+    return (await Promise.all(jobs)).filter(Boolean);
+  }));
+  BASEMAP_LAYERS.forEach((layer, i) => {
+    sCtx.globalAlpha = layer.alpha;
+    sCtx.globalCompositeOperation = layer.blend || 'source-over';
+    layerTiles[i].forEach(t => sCtx.drawImage(t.img, t.px, t.py));
+  });
+  sCtx.globalAlpha = 1;
+  sCtx.globalCompositeOperation = 'source-over';
 
   // Crop stitch to exact bbox, scale to output dimensions
   const sx = lonToPx(minLon, tl.x), sy = latToPx(maxLat, tl.y);
@@ -455,16 +481,30 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
   res.setHeader('Content-Type', 'image/gif');
   res.setHeader('Content-Disposition', `attachment; filename="weather-${layer}-48h.gif"`);
 
-  const encoder = new GifEncoder(W, H);
+  // Octree quantiser keeps small isolated colours (the logo's turquoise) that the
+  // default neuquant averages into the surrounding blues.
+  const encoder = new GifEncoder(W, H, 'octree');
   encoder.setDelay(parseInt(delay) * 10);
   encoder.setRepeat(0);
-  encoder.setQuality(10);
   encoder.createReadStream().pipe(res);
   encoder.start();
 
   // Build basemap once — reused for every frame
   console.log('Building basemap...');
   const basemap = await buildBasemap(minLat, minLon, maxLat, maxLon, W, H);
+
+  // Meteomatics logo (top-right), rasterised once at the exact size we draw it so it
+  // stays sharp. The SVG ships in mm units, so rewrite width/height to pixels.
+  let logo = null;
+  try {
+    const lw = Math.max(110, Math.round(W * 0.16));
+    const lh = Math.round(lw * 34.0157 / 96.378);
+    const svg = require('fs').readFileSync(path.join(__dirname, 'meteomatics-logo.svg'), 'utf8')
+      .replace('width="34mm"', `width="${lw}"`).replace('height="12mm"', `height="${lh}"`);
+    logo = { img: await loadImage(Buffer.from(svg)), w: lw, h: lh };
+  } catch (e) {
+    console.error('Logo load failed:', e.message);
+  }
 
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext('2d');
@@ -483,11 +523,26 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
       ctx.drawImage(img, 0, 0, W, H);
       ctx.globalAlpha = 1;
 
+      // Logo, top-right
+      if (logo) {
+        const m = 16;
+        ctx.drawImage(logo.img, W - logo.w - m, m, logo.w, logo.h);
+      }
+
       // Timestamp label
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(8, H - 28, 220, 22);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(frameTime.toUTCString().slice(0, 25), 12, H - 11);
+
+      // Basemap attribution (bottom-right)
+      ctx.font = '11px sans-serif';
+      const aw = ctx.measureText(BASEMAP_ATTRIBUTION).width + 12;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(W - aw - 8, H - 24, aw, 18);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(BASEMAP_ATTRIBUTION, W - aw - 2, H - 11);
+      ctx.font = 'bold 14px sans-serif';
 
       encoder.addFrame(ctx);
       console.log(`Frame ${i + 1}/${N} OK`);
