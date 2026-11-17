@@ -884,8 +884,12 @@
           bounds.getEast().toFixed(4)
         ].join(',');
 
+        // Same layers, in the same stacking order, as shown on the map (bottom to top)
+        const stack = [...this.layerOrder].reverse().filter(k => this.activeLayers[k]).join(',');
+
         const params = new URLSearchParams({
           layer: this.weatherLayers.precipitation?.options?.layers || 'precip_1h:mm',
+          stack,
           source: this.weatherModel === 'mix' ? 'mix' : this.weatherModel,
           bbox,
           hours: 48,
