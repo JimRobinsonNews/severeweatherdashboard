@@ -124,33 +124,34 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'severe-weather-alerts.html'));
 });
 
+// Severe NWS alerts as GeoJSON features (polygon geometry where NWS provides it)
+const SEVERE_EVENTS = new Set([
+  'Tornado Warning', 'Severe Thunderstorm Warning',
+  'Tornado Watch', 'Severe Thunderstorm Watch',
+  'Flash Flood Warning', 'Flash Flood Watch',
+  'Hurricane Warning', 'Hurricane Watch',
+  'Tropical Storm Warning', 'Tropical Storm Watch',
+  'Extreme Wind Warning', 'Dust Storm Warning'
+]);
+
+async function fetchSevereAlerts() {
+  const url = 'https://api.weather.gov/alerts/active?status=actual&message_type=alert';
+  const data = await new Promise((resolve, reject) => {
+    https.get(url, {
+      headers: { 'User-Agent': 'SevereWeatherApp/1.0', Accept: 'application/geo+json' }
+    }, (resp) => {
+      let body = '';
+      resp.on('data', c => body += c);
+      resp.on('end', () => { try { resolve(JSON.parse(body)); } catch (e) { reject(e); } });
+    }).on('error', reject);
+  });
+  return (data.features || []).filter(f => SEVERE_EVENTS.has(f.properties?.event));
+}
+
 // NWS Active Alerts — returns GeoJSON FeatureCollection with polygon geometry
 app.get('/api/alerts', async (req, res) => {
   try {
-    const https = require('https');
-    const url = 'https://api.weather.gov/alerts/active?status=actual&message_type=alert';
-
-    const data = await new Promise((resolve, reject) => {
-      https.get(url, {
-        headers: { 'User-Agent': 'SevereWeatherApp/1.0', Accept: 'application/geo+json' }
-      }, (resp) => {
-        let body = '';
-        resp.on('data', c => body += c);
-        resp.on('end', () => { try { resolve(JSON.parse(body)); } catch (e) { reject(e); } });
-      }).on('error', reject);
-    });
-
-    const severeEvents = new Set([
-      'Tornado Warning', 'Severe Thunderstorm Warning',
-      'Tornado Watch', 'Severe Thunderstorm Watch',
-      'Flash Flood Warning', 'Flash Flood Watch',
-      'Hurricane Warning', 'Hurricane Watch',
-      'Tropical Storm Warning', 'Tropical Storm Watch',
-      'Extreme Wind Warning', 'Dust Storm Warning'
-    ]);
-
-    const features = (data.features || []).filter(f => severeEvents.has(f.properties?.event));
-    res.json({ type: 'FeatureCollection', features });
+    res.json({ type: 'FeatureCollection', features: await fetchSevereAlerts() });
   } catch (error) {
     console.error('Alerts API error:', error);
     res.status(500).json({ error: error.message });
@@ -438,6 +439,9 @@ async function buildBasemap(minLat, minLon, maxLat, maxLon, W, H) {
 app.get('/api/animation', requireCredentials, async (req, res) => {
   const {
     layer   = 'precip_1h:mm',
+    // Overlay stack, bottom to top, e.g. "wind,precipitation,solar,storms".
+    // Omitted -> just `layer` (backwards compatible).
+    stack   = '',
     source  = 'mm-us1k',
     width   = 800,
     height  = 500,
@@ -452,10 +456,18 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
 
   const W = parseInt(width), H = parseInt(height), N = Math.min(parseInt(hours), 48);
 
-  const fetchFrame = (isoTime) => new Promise((resolve, reject) => {
+  // Only these names may be requested (WMS layers map to Meteomatics parameters)
+  const WMS_LAYERS = { precipitation: layer, wind: 'wind_speed_10m:kmh' };
+  const KNOWN = new Set([...Object.keys(WMS_LAYERS), 'solar', 'storms']);
+  let layerStack = String(stack).split(',').map(x => x.trim()).filter(x => KNOWN.has(x));
+  if (!layerStack.length) layerStack = ['precipitation'];
+  layerStack = [...new Set(layerStack)];
+  const wmsNames = layerStack.filter(n => WMS_LAYERS[n]);
+
+  const fetchFrame = (wmsLayer, isoTime) => new Promise((resolve, reject) => {
     const params = new URLSearchParams({
       SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetMap',
-      LAYERS: layer, STYLES: '', FORMAT: 'image/png', TRANSPARENT: 'false',
+      LAYERS: wmsLayer, STYLES: '', FORMAT: 'image/png', TRANSPARENT: 'false',
       WIDTH: W, HEIGHT: H, CRS: 'EPSG:4326', BBOX: bbox,
       TIME: isoTime, ...(source !== 'mix' ? { source } : {})
     });
@@ -479,7 +491,7 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
   const [minLat, minLon, maxLat, maxLon] = bbox.split(',').map(Number);
 
   res.setHeader('Content-Type', 'image/gif');
-  res.setHeader('Content-Disposition', `attachment; filename="weather-${layer}-48h.gif"`);
+  res.setHeader('Content-Disposition', `attachment; filename="weather-${layerStack.join('-')}-48h.gif"`);
 
   // Octree quantiser keeps small isolated colours (the logo's turquoise) that the
   // default neuquant averages into the surrounding blues.
@@ -506,6 +518,60 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
     console.error('Logo load failed:', e.message);
   }
 
+  // Vector overlays (solar farms, storm warnings) are placed with Web Mercator so they
+  // line up with the basemap tiles.
+  const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
+  const projX = (lon) => (lon - minLon) / (maxLon - minLon) * W;
+  const projY = (lat) => (merc(maxLat) - merc(lat)) / (merc(maxLat) - merc(minLat)) * H;
+
+  let alertFeatures = [];
+  if (layerStack.includes('storms')) {
+    try { alertFeatures = (await fetchSevereAlerts()).filter(f => f.geometry); }
+    catch (e) { console.error('GIF alerts fetch failed:', e.message); }
+  }
+  const solarVisible = layerStack.includes('solar')
+    ? SOLAR_FARMS.filter(f => f.lat >= minLat && f.lat <= maxLat && f.lon >= minLon && f.lon <= maxLon)
+    : [];
+
+  const ALERT_COLORS = [
+    [/tornado warning/i, '#ef4444'], [/severe thunderstorm warning/i, '#f97316'],
+    [/flash flood warning/i, '#22c55e'], [/tornado watch/i, '#facc15'],
+    [/severe thunderstorm watch/i, '#fb923c'], [/flash flood watch/i, '#4ade80'],
+    [/hurricane warning/i, '#dc2626'], [/hurricane watch/i, '#f87171'],
+  ];
+  const alertColor = (ev) => (ALERT_COLORS.find(([re]) => re.test(ev)) || [0, '#94a3b8'])[1];
+
+  function drawStorms(frameTime) {
+    alertFeatures.forEach(f => {
+      // Only show alerts that are still in effect at this frame's time
+      const exp = f.properties.expires ? new Date(f.properties.expires).getTime() : Infinity;
+      if (exp <= frameTime.getTime()) return;
+      const color = alertColor(f.properties.event || '');
+      const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates]
+        : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+      polys.forEach(poly => {
+        ctx.beginPath();
+        poly.forEach(ring => ring.forEach(([lon, lat], i) => {
+          const x = projX(lon), y = projY(lat);
+          i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        }));
+        ctx.closePath();
+        ctx.globalAlpha = 0.25; ctx.fillStyle = color; ctx.fill('evenodd');
+        ctx.globalAlpha = 1; ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
+      });
+    });
+  }
+
+  function drawSolar() {
+    solarVisible.forEach(f => {
+      const r = Math.max(3, Math.min(9, f.mw / 100));
+      ctx.beginPath();
+      ctx.arc(projX(f.lon), projY(f.lat), r, 0, Math.PI * 2);
+      ctx.globalAlpha = 0.35; ctx.fillStyle = '#fbbf24'; ctx.fill();
+      ctx.globalAlpha = 1; ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.5; ctx.stroke();
+    });
+  }
+
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext('2d');
   ctx.font = 'bold 14px sans-serif';
@@ -514,14 +580,21 @@ app.get('/api/animation', requireCredentials, async (req, res) => {
     const frameTime = new Date(start.getTime() + i * 3600 * 1000);
     const isoTime = frameTime.toISOString().replace('.000Z', 'Z');
     try {
-      const buf = await fetchFrame(isoTime);
-      const img = await loadImage(buf);
+      const imgs = {};
+      await Promise.all(wmsNames.map(async n => {
+        imgs[n] = await loadImage(await fetchFrame(WMS_LAYERS[n], isoTime));
+      }));
 
-      // Basemap first, then WMS overlay
+      // Basemap first, then the requested overlays in the user's stacking order
       ctx.drawImage(basemap, 0, 0, W, H);
-      ctx.globalAlpha = 0.75;
-      ctx.drawImage(img, 0, 0, W, H);
-      ctx.globalAlpha = 1;
+      layerStack.forEach(n => {
+        if (imgs[n]) {
+          ctx.globalAlpha = 0.7;
+          ctx.drawImage(imgs[n], 0, 0, W, H);
+          ctx.globalAlpha = 1;
+        } else if (n === 'solar') drawSolar();
+        else if (n === 'storms') drawStorms(frameTime);
+      });
 
       // Logo, top-right
       if (logo) {

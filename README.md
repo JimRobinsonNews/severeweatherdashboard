@@ -30,7 +30,7 @@ export need one.
 | `GET /api/wms` | Meteomatics WMS proxy (uses the signed-in user's credentials; 401 if none) |
 | `GET /api/solar-locations` | Static list of US utility-scale solar farms |
 | `GET /api/solar-power` | Current Meteomatics solar output for key US regions (login required) |
-| `GET /api/animation` | 48-hour animated GIF of a WMS layer (login required) |
+| `GET /api/animation` | 48-hour animated GIF of the layers currently shown on the map: precipitation, wind, solar farms, storm warnings (`stack=wind,precipitation,solar,storms`, bottom to top; login required) |
 | `GET /api/health` | Health check |
 
 ## Configuration
