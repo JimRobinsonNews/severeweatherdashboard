@@ -1,0 +1,1443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Severe Weather Alerts Map</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      background: #0a0e27;
+      color: #fff;
+      overflow: hidden;
+    }
+
+    #app {
+      display: grid;
+      grid-template-columns: 1fr 400px;
+      height: 100vh;
+      gap: 0;
+    }
+
+    #map {
+      grid-column: 1;
+      border: 1px solid #1a1f3a;
+      position: relative;
+    }
+
+    .sidebar {
+      grid-column: 2;
+      background: linear-gradient(180deg, #0f1229 0%, #1a1f3a 100%);
+      border-left: 1px solid #2a3050;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: -2px 0 10px rgba(0, 0, 0, 0.5);
+    }
+
+    .sidebar-header {
+      padding: 20px;
+      border-bottom: 1px solid #2a3050;
+      background: rgba(0, 0, 0, 0.3);
+    }
+
+    .sidebar-header h2 {
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sidebar-header .status {
+      font-size: 12px;
+      color: #888;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .status-indicator {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #4ade80;
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    .alerts-container {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0;
+    }
+
+    .alert-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 1px;
+      background: #1a1f3a;
+      padding: 8px;
+      margin: 0;
+    }
+
+    .alert-tab {
+      padding: 10px;
+      border: none;
+      background: #0f1229;
+      color: #888;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      border-bottom: 2px solid transparent;
+      transition: all 0.3s;
+    }
+
+    .alert-tab.active {
+      background: #1a2540;
+      color: #fff;
+      border-bottom-color: #ef4444;
+    }
+
+    .alert-tab:hover {
+      background: #1a2540;
+    }
+
+    .alert-tab .badge {
+      display: inline-block;
+      background: #ef4444;
+      color: white;
+      border-radius: 12px;
+      padding: 2px 6px;
+      font-size: 11px;
+      margin-left: 4px;
+      font-weight: bold;
+    }
+
+    .tab-content {
+      display: none;
+      padding: 0;
+    }
+
+    .tab-content.active {
+      display: flex;
+      flex-direction: column;
+      height: calc(100% - 50px);
+    }
+
+    .alert-item {
+      padding: 12px;
+      border-bottom: 1px solid #1a1f3a;
+      cursor: pointer;
+      transition: all 0.3s;
+      border-left: 4px solid transparent;
+      background: rgba(0, 0, 0, 0.2);
+    }
+
+    .alert-item:hover {
+      background: rgba(255, 255, 255, 0.05);
+      transform: translateX(-2px);
+    }
+
+    .alert-item.warning {
+      border-left-color: #ef4444;
+    }
+
+    .alert-item.watch {
+      border-left-color: #f59e0b;
+    }
+
+    .alert-item.hurricane {
+      border-left-color: #ec4899;
+      background: rgba(236, 72, 153, 0.1);
+    }
+
+    .alert-item-title {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .alert-item-type {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+
+    .alert-item.warning .alert-item-type {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+    }
+
+    .alert-item.watch .alert-item-type {
+      background: rgba(245, 158, 11, 0.2);
+      color: #fcd34d;
+    }
+
+    .alert-item.hurricane .alert-item-type {
+      background: rgba(236, 72, 153, 0.2);
+      color: #f472b6;
+    }
+
+    .alert-item-time {
+      font-size: 11px;
+      color: #666;
+    }
+
+    .empty-state {
+      padding: 40px 20px;
+      text-align: center;
+      color: #666;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+    }
+
+    .empty-state i {
+      font-size: 32px;
+      margin-bottom: 12px;
+      opacity: 0.5;
+    }
+
+    .weather-layers {
+      padding: 16px;
+      border-top: 1px solid #2a3050;
+      background: rgba(0, 0, 0, 0.2);
+    }
+
+    .weather-layers h3 {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .layer-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .layer-control {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      background: rgba(0, 0, 0, 0.2);
+      border-radius: 4px;
+      font-size: 12px;
+      cursor: default;
+      transition: background 0.2s;
+      user-select: none;
+    }
+
+    .layer-control:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .layer-control.dragging {
+      opacity: 0.4;
+    }
+
+    .layer-control.drag-over {
+      border-top: 2px solid #3b82f6;
+    }
+
+    .drag-handle {
+      color: #475569;
+      cursor: grab;
+      font-size: 14px;
+      line-height: 1;
+      padding: 0 2px;
+    }
+
+    .drag-handle:active {
+      cursor: grabbing;
+    }
+
+    .layer-control label {
+      cursor: pointer;
+      flex: 1;
+    }
+
+    .layer-control input[type="checkbox"] {
+      cursor: pointer;
+      accent-color: #3b82f6;
+    }
+
+    .layer-order-hint {
+      font-size: 10px;
+      color: #475569;
+      margin-bottom: 4px;
+    }
+
+    .model-selector {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .model-label {
+      font-size: 11px;
+      color: #94a3b8;
+      white-space: nowrap;
+    }
+    .model-btns {
+      display: flex;
+      gap: 4px;
+      flex: 1;
+    }
+    .model-btn {
+      flex: 1;
+      padding: 4px 6px;
+      font-size: 11px;
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 5px;
+      color: #94a3b8;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+      white-space: nowrap;
+    }
+    .model-btn:hover {
+      background: rgba(255,255,255,0.13);
+      color: #e2e8f0;
+    }
+    .model-btn.active {
+      background: rgba(59,130,246,0.3);
+      border-color: #3b82f6;
+      color: #93c5fd;
+    }
+
+    .legend {
+      padding: 12px;
+      background: rgba(0, 0, 0, 0.4);
+      border-radius: 8px;
+      font-size: 11px;
+      margin-top: 12px;
+      border: 1px solid #2a3050;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .legend-item:last-child {
+      margin-bottom: 0;
+    }
+
+    .legend-color {
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .controls-top-left {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .control-btn {
+      background: rgba(0, 0, 0, 0.6);
+      border: 1px solid #2a3050;
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      transition: all 0.3s;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      backdrop-filter: blur(4px);
+    }
+
+    .login-overlay {
+      position: fixed; inset: 0; z-index: 5000;
+      display: none; align-items: center; justify-content: center;
+      background: rgba(5, 8, 20, 0.78); backdrop-filter: blur(4px);
+    }
+    .login-overlay.open { display: flex; }
+    .login-card {
+      width: 360px; max-width: calc(100vw - 32px);
+      background: #131830; border: 1px solid #2a3050; border-radius: 10px;
+      padding: 24px; color: #e2e8f0; box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    }
+    .login-card h3 { margin: 0 0 6px; font-size: 18px; }
+    .login-card p { margin: 0 0 16px; font-size: 12.5px; color: #94a3b8; line-height: 1.5; }
+    .login-card label { display: block; font-size: 12px; margin: 10px 0 4px; color: #cbd5e1; }
+    .login-card input {
+      width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 14px;
+      background: #0b0f20; border: 1px solid #2a3050; border-radius: 6px; color: #fff;
+    }
+    .login-card input:focus { outline: none; border-color: #3b82f6; }
+    .login-card button[type=submit] {
+      width: 100%; margin-top: 16px; padding: 10px; font-size: 14px; font-weight: 600;
+      background: #3b82f6; border: 0; border-radius: 6px; color: #fff; cursor: pointer;
+    }
+    .login-card button[type=submit]:disabled { opacity: 0.6; cursor: default; }
+    .login-error { min-height: 18px; margin-top: 10px; font-size: 12.5px; color: #f87171; }
+
+    .control-btn:hover {
+      background: rgba(0, 0, 0, 0.8);
+      border-color: #3b82f6;
+    }
+
+    .control-btn.active {
+      background: #3b82f6;
+      border-color: #3b82f6;
+    }
+
+    .alert-popup {
+      background: #0a0e27 !important;
+      border: 1px solid #2a3050 !important;
+      border-radius: 6px !important;
+      padding: 0 !important;
+    }
+
+    .alert-popup .leaflet-popup-content {
+      margin: 0 !important;
+      width: auto !important;
+      padding: 12px !important;
+      color: #fff;
+    }
+
+    .alert-popup .leaflet-popup-tip {
+      background: #0a0e27 !important;
+      border-top-color: #2a3050 !important;
+    }
+
+    .leaflet-popup-close-button {
+      color: #888 !important;
+    }
+
+    .leaflet-popup-close-button:hover {
+      color: #fff !important;
+    }
+
+    /* Scrollbar styling */
+    .alerts-container::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .alerts-container::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    .alerts-container::-webkit-scrollbar-thumb {
+      background: #3a4050;
+      border-radius: 3px;
+    }
+
+    .alerts-container::-webkit-scrollbar-thumb:hover {
+      background: #4a5060;
+    }
+
+    .refresh-icon {
+      animation: spin 2s linear infinite;
+    }
+
+    .refresh-icon.rotating {
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .timestamp {
+      font-size: 11px;
+      color: #666;
+      margin-top: 8px;
+    }
+
+    /* Solar farms layer */
+    .solar-farm-marker {
+      background: rgba(251,191,36,0.15);
+      border: 2px solid #fbbf24;
+      border-radius: 50%;
+    }
+
+    /* Solar power card */
+    .solar-power-card {
+      margin: 0 8px 8px;
+      border: 1px solid #1e3a5f;
+      border-radius: 8px;
+      overflow: hidden;
+      background: rgba(15,23,42,0.6);
+    }
+    .solar-card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 10px;
+      background: rgba(234,179,8,0.08);
+      border-bottom: 1px solid #1e3a5f;
+      font-size: 11px;
+      font-weight: 600;
+      color: #fbbf24;
+    }
+    .solar-card-time {
+      font-size: 10px;
+      color: #475569;
+      font-weight: 400;
+    }
+    .solar-card-body {
+      padding: 6px 8px;
+    }
+    .solar-region {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 3px 6px;
+      border-radius: 4px;
+      margin: 2px 0;
+      font-size: 11px;
+    }
+    .solar-region.top {
+      background: rgba(234,179,8,0.12);
+      border-left: 2px solid #fbbf24;
+    }
+    .solar-region-name { color: #cbd5e1; }
+    .solar-region-cf { font-weight: 600; }
+    .solar-region-cf.high   { color: #4ade80; }
+    .solar-region-cf.medium { color: #fbbf24; }
+    .solar-region-cf.low    { color: #64748b; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="map">
+      <div class="controls-top-left">
+        <button class="control-btn" id="refreshBtn" title="Refresh alerts">
+          <i class="fas fa-sync"></i> Refresh
+        </button>
+        <button class="control-btn" id="centerBtn" title="Center on USA">
+          <i class="fas fa-crosshairs"></i> Center
+        </button>
+        <button class="control-btn" id="snapshotBtn" title="Save map as PNG">
+          <i class="fas fa-camera"></i> Snapshot
+        </button>
+        <button class="control-btn" id="gifBtn" title="Download 48-hour animated GIF">
+          <i class="fas fa-film"></i> <span id="gifBtnLabel">48h GIF</span>
+        </button>
+        <button class="control-btn" id="authBtn" title="Meteomatics API credentials">
+          <i class="fas fa-key"></i> <span id="authBtnLabel">API Login</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="login-overlay" id="loginOverlay">
+      <form class="login-card" id="loginForm" autocomplete="on">
+        <h3><i class="fas fa-key"></i> Meteomatics API login</h3>
+        <p>Enter your own Meteomatics API credentials to load the weather layers. They are
+           sent over HTTPS to this app's server, kept only in memory for your session, and are
+           never stored on disk or in your browser.</p>
+        <label for="mmUser">Username</label>
+        <input id="mmUser" name="username" type="text" autocomplete="username" required>
+        <label for="mmPass">Password</label>
+        <input id="mmPass" name="password" type="password" autocomplete="current-password" required>
+        <div class="login-error" id="loginError" role="alert"></div>
+        <button type="submit" id="loginSubmit">Sign in</button>
+        <button type="button" id="loginCancel" class="control-btn" style="margin-top:8px;width:100%;justify-content:center;">Continue without weather layers</button>
+      </form>
+    </div>
+
+    <div class="sidebar">
+      <div class="sidebar-header">
+        <h2 style="display:flex;align-items:center;gap:10px;">
+          <span><i class="fas fa-exclamation-triangle" style="color: #ef4444;"></i> Weather Alert Monitor        </span>
+          <svg xmlns="http://www.w3.org/2000/svg" width="92" height="39" viewBox="0 0 96.378 34.0157" style="flex-shrink:0;opacity:0.9;"><defs><style>.b{fill:#fff;}.c{fill:#40e0d0;}</style></defs><g><g><path class="b" d="M24.0932,4.1462h2.9905v1.1057c1.0051-1.0303,2.337-1.4326,3.3923-1.4326,1.5579,0,2.8395,.7287,3.6185,1.9351,.98-1.2313,2.6133-1.9351,4.3222-1.9351,2.7892,0,4.5985,1.9098,4.5985,4.9506v7.6642h-2.7893v-7.0109c0-1.8597-.9297-3.0155-2.5128-3.0155-1.382,0-2.7643,.9549-2.7643,3.0404v6.986h-2.7892v-7.0109c0-1.8849-.98-3.0155-2.6135-3.0155-1.382,0-2.6636,1.0051-2.6636,3.2417v6.7847h-2.7893V4.1462Z"/><path class="b" d="M44.5818,10.4283c0-3.7695,2.9903-6.609,6.433-6.609,3.4178,0,6.0058,2.6137,6.0058,5.9557,0,.3016-.0253,.7035-.1007,1.2565h-9.5989c.2763,2.0603,1.8344,3.342,3.7692,3.342,1.4574,0,2.6887-.7287,3.0155-1.8344h2.7641c-.6032,2.4124-2.8647,4.2215-5.9553,4.2215-3.6689,0-6.3327-2.8142-6.3327-6.3323Zm9.574-1.6836c-.1003-1.4073-1.4069-2.5379-3.1411-2.5379-1.583,0-2.9398,.9798-3.4928,2.5379h6.6339Z"/><path class="b" d="M67.1733,10.4283c0-3.7695,2.9903-6.609,6.433-6.609,3.4178,0,6.0058,2.6137,6.0058,5.9557,0,.3016-.0253,.7035-.1003,1.2565h-9.5993c.2763,2.0603,1.8344,3.342,3.7692,3.342,1.4574,0,2.6887-.7287,3.0155-1.8344h2.7641c-.6032,2.4124-2.8647,4.2215-5.9553,4.2215-3.6689,0-6.3327-2.8142-6.3327-6.3323Zm9.574-1.6836c-.1003-1.4073-1.4069-2.5379-3.1411-2.5379-1.583,0-2.9401,.9798-3.4928,2.5379h6.6339Z"/><path class="b" d="M81.0869,10.3028c0-3.6187,2.8647-6.4835,6.4835-6.4835,3.5931,0,6.4831,2.8647,6.4831,6.4835s-2.89,6.4578-6.4831,6.4578c-3.6187,0-6.4835-2.8395-6.4835-6.4578Zm6.4835,3.8698c2.0855,0,3.7439-1.6836,3.7439-3.8698,0-2.2114-1.6584-3.8951-3.7439-3.8951-2.136,0-3.7443,1.6836-3.7443,3.8951,0,2.1862,1.6082,3.8698,3.7443,3.8698Z"/><path class="b" d="M57.5989,4.1462h2.337V1.8092h2.7893v2.337h3.2919v2.4376h-3.2919v5.5282c0,1.2565,.6281,1.8846,1.8092,1.8846h1.4827v2.4376h-1.8344c-2.8142,0-4.2468-1.3066-4.2468-4.1212V6.5838h-2.337v-2.4376Z"/></g><g><path class="b" d="M24.0932,20.3755h2.9905v1.1057c1.0051-1.0303,2.337-1.4322,3.3923-1.4322,1.5579,0,2.8395,.7287,3.6185,1.9347,.98-1.2313,2.6133-1.9347,4.3222-1.9347,2.7892,0,4.5985,1.9095,4.5985,4.9503v7.6642h-2.7893v-7.0109c0-1.8597-.9297-3.0155-2.5128-3.0155-1.382,0-2.7643,.9549-2.7643,3.0408v6.9856h-2.7892v-7.0109c0-1.8846-.98-3.0155-2.6135-3.0155-1.382,0-2.6636,1.0051-2.6636,3.2417v6.7847h-2.7893v-12.288Z"/><path class="b" d="M44.9439,29.2208c0-2.4124,2.0103-4.096,5.78-4.096h2.2111v-.3016c0-1.5328-.9297-2.4878-2.5126-2.4878-1.3572,0-2.4878,.8546-2.5884,2.1108h-2.7895c.1257-2.588,2.3624-4.3972,5.4281-4.3972,3.2666,0,5.2771,1.9849,5.2771,5.0257v7.5888h-2.7392v-1.2814c-.8041,.9546-2.1609,1.6082-3.4928,1.6082-2.7643,0-4.5736-1.4827-4.5736-3.7695Zm4.7998,1.583c1.8344,0,3.2666-1.4823,3.2666-3.4174v-.2009h-2.2114c-2.0354,0-3.1158,.6786-3.1158,1.96,0,.9802,.7287,1.6584,2.0606,1.6584Z"/><path class="b" d="M56.6168,20.3755h2.337v-2.337h2.7893v2.337h3.2919v2.4376h-3.2919v5.5282c0,1.2565,.6281,1.8846,1.8092,1.8846h1.4827v2.4376h-1.8344c-2.8142,0-4.2468-1.3066-4.2468-4.1212v-5.7291h-2.337v-2.4376Z"/><path class="b" d="M69.7847,20.3755v12.288h-2.7893v-12.288h2.7893Z"/><path class="b" d="M71.5144,26.5321c0-3.6941,2.8395-6.4831,6.433-6.4831,2.9654,0,5.478,2.0101,5.855,4.7241h-2.8395c-.2763-1.1811-1.583-2.1108-3.0657-2.1108-2.0606,0-3.6436,1.6331-3.6436,3.8698,0,2.2114,1.583,3.8445,3.6436,3.8445,1.4827,0,2.7893-.9044,3.0909-2.2111h2.8142c-.3265,2.8644-2.8647,4.8247-5.855,4.8247-3.5935,0-6.433-2.7645-6.433-6.4582Z"/><path class="b" d="M84.9582,28.8943h2.6638c.1003,1.1306,1.03,1.9095,2.4372,1.9095,1.382,0,2.1862-.6782,2.1862-1.583,0-2.6133-7.061-.7789-7.061-5.3525,0-2.3117,1.9347-3.8193,4.5985-3.8193,2.6887,0,4.6992,1.3066,4.9503,3.7692h-2.7388c-.1508-.9297-1.0303-1.6584-2.2367-1.6584-1.0303,0-1.96,.4524-1.96,1.4322,0,2.4376,7.1617,.5278,7.1617,5.3024,0,2.4124-2.0101,4.096-4.9001,4.096s-4.9001-1.5079-5.1011-4.096Z"/></g></g><g><rect class="b" x="8.3609" y="18.036" width="3.1181" height="3.1181"/><rect class="b" x="1.4161" y="11.0911" width="3.1181" height="3.1181" transform="translate(15.6253 9.675) rotate(90)"/><polygon class="c" points="8.361 4.1462 8.361 7.1793 15.3058 7.1793 15.3058 14.2092 18.4239 14.2092 18.4239 4.1462 8.361 4.1462"/><rect class="b" x="3.4502" y="16.0019" width="3.1181" height="3.1181" transform="translate(13.8846 1.6014) rotate(45)"/><rect class="b" x="3.4502" y="6.1803" width="3.1181" height="3.1181" transform="translate(14.0239 9.6699) rotate(135)"/><rect class="b" x="13.2717" y="16.0019" width="3.1181" height="3.1181" transform="translate(37.7352 19.4914) rotate(135)"/></g></svg>
+        </h2>
+        <div class="status">
+          <div class="status-indicator"></div>
+          <span>Live monitoring</span>
+        </div>
+      </div>
+
+      <div class="alert-tabs">
+        <button class="alert-tab active" data-tab="warnings">
+          Warnings <span class="badge" id="warning-count">0</span>
+        </button>
+        <button class="alert-tab" data-tab="watches">
+          Watches <span class="badge" id="watch-count">0</span>
+        </button>
+        <button class="alert-tab" data-tab="hurricanes">
+          Hurricanes <span class="badge" id="hurricane-count">0</span>
+        </button>
+      </div>
+
+      <div class="alerts-container">
+        <div class="tab-content active" id="warnings-tab">
+          <div class="empty-state">
+            <i class="fas fa-spinner fa-spin"></i>
+            <p>Loading warnings...</p>
+          </div>
+        </div>
+        <div class="tab-content" id="watches-tab">
+          <div class="empty-state">
+            <i class="fas fa-spinner fa-spin"></i>
+            <p>Loading watches...</p>
+          </div>
+        </div>
+        <div class="tab-content" id="hurricanes-tab">
+          <div class="empty-state">
+            <i class="fas fa-spinner fa-spin"></i>
+            <p>Loading hurricane data...</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="weather-layers">
+        <h3><i class="fas fa-layer-group"></i> Weather Layers</h3>
+        <div class="model-selector">
+          <label class="model-label">Model</label>
+          <div class="model-btns">
+            <button class="model-btn" data-model="mix">Mix</button>
+            <button class="model-btn active" data-model="mm-us1k">US 1k</button>
+            <button class="model-btn" data-model="mm-euro1k">Euro 1k</button>
+          </div>
+        </div>
+        <div class="layer-order-hint">Drag to reorder ↕</div>
+        <div class="layer-controls" id="layer-order-list">
+          <div class="layer-control" draggable="true" data-layer="storms">
+            <span class="drag-handle">⠿</span>
+            <input type="checkbox" id="storm-layer" checked>
+            <label for="storm-layer">Storm Warnings</label>
+          </div>
+          <div class="layer-control" draggable="true" data-layer="precipitation">
+            <span class="drag-handle">⠿</span>
+            <input type="checkbox" id="precip-layer" checked>
+            <label for="precip-layer">Precipitation</label>
+          </div>
+          <div class="layer-control" draggable="true" data-layer="wind">
+            <span class="drag-handle">⠿</span>
+            <input type="checkbox" id="wind-layer">
+            <label for="wind-layer">Wind Speed</label>
+          </div>
+          <div class="layer-control" draggable="true" data-layer="solar">
+            <span class="drag-handle">⠿</span>
+            <input type="checkbox" id="solar-layer">
+            <label for="solar-layer">Solar Farms ≥150 MW</label>
+          </div>
+        </div>
+
+        <div class="solar-power-card" id="solar-power-card">
+          <div class="solar-card-header">
+            ☀ Best Solar Conditions at this time ->
+            <span class="solar-card-time" id="solar-card-time">--</span>
+          </div>
+          <div class="solar-card-body" id="solar-card-body">
+            <div class="empty-state" style="padding:8px;">
+              <i class="fas fa-spinner fa-spin"></i>
+              <p style="margin:4px 0 0;">Loading...</p>
+            </div>
+          </div>
+        </div>
+        <div class="legend">
+          <div class="legend-item">
+            <div class="legend-color" style="background: #ef4444;"></div>
+            <span>Severe Warning</span>
+          </div>
+          <div class="legend-item">
+            <div class="legend-color" style="background: #f59e0b;"></div>
+            <span>Watch in Effect</span>
+          </div>
+          <div class="legend-item">
+            <div class="legend-color" style="background: #ec4899;"></div>
+            <span>Hurricane/Tropical</span>
+          </div>
+        </div>
+        <div class="timestamp" id="last-update">Last updated: —</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.GridLayer.GoogleMutant.js"></script>
+
+  <script>
+    class SevereWeatherMap {
+      constructor() {
+        this.map = null;
+        this.alerts = {
+          warnings: [],
+          watches: [],
+          hurricanes: []
+        };
+        this.refreshInterval = null;
+        this.weatherModel = 'mm-us1k';
+        this.alertLayers = [];
+        this.solarMarkers = [];
+        this.weatherLayers = {
+          precipitation: null,
+          wind: null
+        };
+        this.activeLayers = {
+          precipitation: true,
+          wind: false,
+          storms: true,
+          solar: false
+        };
+        // top of list = rendered on top (highest z-index)
+        this.layerOrder = ['storms', 'precipitation', 'wind', 'solar'];
+
+        this.init();
+        this.setupEventListeners();
+        this.initDragOrder();
+        this.authenticated = false;
+        this.fetchAlerts();
+        this.initWeatherLayers();
+        this.initSolarLayer();
+        this.setupAuth();
+
+        // Auto-refresh every 5 minutes
+        this.refreshInterval = setInterval(() => this.fetchAlerts(), 5 * 60 * 1000);
+      }
+
+      init() {
+        this.map = L.map('map', { zoomControl: false }).setView([39.8283, -98.5795], 4);
+
+        // Custom panes so tile + vector layers share a controllable z-index space
+        this.map.createPane('precipPane');
+        this.map.createPane('windPane');
+        this.map.createPane('alertPane');
+        this.map.createPane('solarPane');
+        this.applyLayerOrder();
+
+        // Add base layer
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '© OpenStreetMap contributors',
+          maxZoom: 19,
+          className: 'map-tiles',
+          crossOrigin: true
+        }).addTo(this.map);
+
+        // Dark mode CSS
+        document.head.innerHTML += `
+          <style>
+            .map-tiles { filter: invert(0.93) hue-rotate(200deg) saturate(0.5); }
+            .leaflet-control-attribution { background: rgba(0,0,0,0.6); color: #888; }
+            .leaflet-control-zoom { background: rgba(0,0,0,0.6); border: 1px solid #2a3050; }
+            .leaflet-control-zoom a { color: #fff; border: none; }
+            .leaflet-control-zoom a:hover { background: #1a2540; }
+          </style>
+        `;
+      }
+
+      setupEventListeners() {
+        // Tab switching
+        document.querySelectorAll('.alert-tab').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            this.switchTab(e.target.closest('.alert-tab').dataset.tab);
+          });
+        });
+
+        // Layer controls
+        document.getElementById('precip-layer').addEventListener('change', (e) => {
+          this.toggleLayer('precipitation', e.target.checked);
+        });
+        document.getElementById('wind-layer').addEventListener('change', (e) => {
+          this.toggleLayer('wind', e.target.checked);
+        });
+        document.getElementById('storm-layer').addEventListener('change', (e) => {
+          this.toggleLayer('storms', e.target.checked);
+        });
+        document.getElementById('solar-layer').addEventListener('change', (e) => {
+          this.toggleLayer('solar', e.target.checked);
+        });
+
+        // Model selector
+        document.querySelectorAll('.model-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('.model-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            this.setModel(btn.dataset.model);
+          });
+        });
+
+        // Refresh button
+        document.getElementById('refreshBtn').addEventListener('click', () => {
+          const btn = document.getElementById('refreshBtn');
+          btn.querySelector('i').classList.add('rotating');
+          this.fetchAlerts().finally(() => {
+            btn.querySelector('i').classList.remove('rotating');
+          });
+        });
+
+        // Center button
+        document.getElementById('centerBtn').addEventListener('click', () => {
+          this.map.setView([39.8283, -98.5795], 4);
+        });
+
+        // Snapshot button
+        document.getElementById('snapshotBtn').addEventListener('click', () => this.takeSnapshot());
+
+        // 48h GIF button
+        document.getElementById('gifBtn').addEventListener('click', () => this.downloadGif());
+      }
+
+      // Stamp the Meteomatics logo (dark version, for the light snapshot map) in the top-right corner
+      drawLogo(canvas, cssWidth) {
+        return new Promise(resolve => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const s = canvas.width / cssWidth;           // CSS px -> canvas px
+              const w = 150 * s, h = w * 34.0157 / 96.378;  // logo aspect ratio
+              const m = 16 * s;
+              canvas.getContext('2d').drawImage(img, canvas.width - w - m, m, w, h);
+            } catch (e) { console.error('Logo draw failed:', e); }
+            resolve();
+          };
+          img.onerror = () => resolve();
+          // The snapshot uses the light OSM basemap, so use the dark (positive) logo
+          img.src = '/meteomatics-logo-positive.svg';
+        });
+      }
+
+      takeSnapshot() {
+        const mapEl = document.getElementById('map');
+        const controls = mapEl.querySelector('.controls-top-left');
+        const leafletControls = mapEl.querySelectorAll('.leaflet-control-container');
+        // Unhide all overflow-clipped panes so popup renders fully
+        const overflowEls = mapEl.querySelectorAll('.leaflet-container, .leaflet-map-pane, .leaflet-popup-pane');
+        overflowEls.forEach(el => { el.dataset.prevOverflow = el.style.overflow; el.style.overflow = 'visible'; });
+
+        // Hide UI chrome but keep popups and alert layers visible
+        controls.style.visibility = 'hidden';
+        leafletControls.forEach(el => el.style.visibility = 'hidden');
+
+        // Force popup background inline — html2canvas doesn't load external Leaflet CSS
+        const popupEls = mapEl.querySelectorAll('.leaflet-popup-content-wrapper, .leaflet-popup-tip');
+        popupEls.forEach(el => {
+          el.dataset.ph = el.style.background;
+          el.dataset.ps = el.style.boxShadow;
+          el.style.background = 'white';
+          el.style.boxShadow = 'none';
+        });
+
+        const restore = () => {
+          controls.style.visibility = '';
+          leafletControls.forEach(el => el.style.visibility = '');
+          overflowEls.forEach(el => { el.style.overflow = el.dataset.prevOverflow || ''; delete el.dataset.prevOverflow; });
+          popupEls.forEach(el => { el.style.background = el.dataset.ph || ''; el.style.boxShadow = el.dataset.ps || ''; });
+        };
+
+        html2canvas(mapEl, { useCORS: true, allowTaint: true, logging: false, scrollX: 0, scrollY: 0 }).then(async canvas => {
+          restore();
+          await this.drawLogo(canvas, mapEl.offsetWidth);
+
+          const a = document.createElement('a');
+          a.download = `weather-alert-${new Date().toISOString().slice(0,16).replace('T','-')}.png`;
+          a.href = canvas.toDataURL('image/png');
+          a.click();
+        }).catch(() => restore());
+      }
+
+      downloadGif() {
+        const btn = document.getElementById('gifBtn');
+        const label = document.getElementById('gifBtnLabel');
+        if (btn.disabled) return;
+        btn.disabled = true;
+        label.textContent = 'Building…';
+
+        const bounds = this.map.getBounds();
+        const bbox = [
+          bounds.getSouth().toFixed(4),
+          bounds.getWest().toFixed(4),
+          bounds.getNorth().toFixed(4),
+          bounds.getEast().toFixed(4)
+        ].join(',');
+
+        // Same layers, in the same stacking order, as shown on the map (bottom to top)
+        const stack = [...this.layerOrder].reverse().filter(k => this.activeLayers[k]).join(',');
+
+        const params = new URLSearchParams({
+          layer: this.weatherLayers.precipitation?.options?.layers || 'precip_1h:mm',
+          stack,
+          source: this.weatherModel === 'mix' ? 'mix' : this.weatherModel,
+          bbox,
+          hours: 48,
+          delay: 12
+        });
+
+        fetch(`/api/animation?${params}`)
+          .then(r => {
+            if (r.status === 401) { this.onSignedOut(); throw new Error('Sign in with your Meteomatics credentials first'); }
+            if (!r.ok) throw new Error(`Server error ${r.status}`);
+            return r.blob();
+          })
+          .then(blob => {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `weather-48h-${new Date().toISOString().slice(0,10)}.gif`;
+            a.click();
+            URL.revokeObjectURL(a.href);
+          })
+          .catch(err => alert('GIF generation failed: ' + err.message))
+          .finally(() => {
+            btn.disabled = false;
+            label.textContent = '48h GIF';
+          });
+      }
+
+      eventCategory(event) {
+        if (/tornado warning/i.test(event)) return 'warnings';
+        if (/severe thunderstorm warning|extreme wind|dust storm/i.test(event)) return 'warnings';
+        if (/flash flood warning/i.test(event)) return 'warnings';
+        if (/tornado watch|severe thunderstorm watch|flash flood watch/i.test(event)) return 'watches';
+        if (/hurricane|tropical storm/i.test(event)) return 'hurricanes';
+        return 'warnings';
+      }
+
+      eventStyle(event) {
+        if (/tornado warning/i.test(event))           return { color: '#ef4444', fillColor: '#ef4444', icon: '🌪️' };
+        if (/severe thunderstorm warning/i.test(event)) return { color: '#f97316', fillColor: '#f97316', icon: '⛈️' };
+        if (/flash flood warning/i.test(event))       return { color: '#22c55e', fillColor: '#22c55e', icon: '🌊' };
+        if (/tornado watch/i.test(event))             return { color: '#facc15', fillColor: '#facc15', icon: '👁️' };
+        if (/severe thunderstorm watch/i.test(event)) return { color: '#fb923c', fillColor: '#fb923c', icon: '⚡' };
+        if (/flash flood watch/i.test(event))         return { color: '#4ade80', fillColor: '#4ade80', icon: '💧' };
+        if (/hurricane warning/i.test(event))         return { color: '#dc2626', fillColor: '#dc2626', icon: '🌀' };
+        if (/hurricane watch/i.test(event))           return { color: '#f87171', fillColor: '#f87171', icon: '🌀' };
+        return { color: '#94a3b8', fillColor: '#94a3b8', icon: '⚠️' };
+      }
+
+      async fetchAlerts() {
+        try {
+          const response = await fetch('/api/alerts');
+          const geojson = await response.json();
+
+          this.alerts = { warnings: [], watches: [], hurricanes: [] };
+
+          (geojson.features || []).forEach(f => {
+            const p = f.properties;
+            const cat = this.eventCategory(p.event || '');
+            this.alerts[cat].push({
+              id: p.id,
+              title: p.headline || p.event,
+              event: p.event,
+              description: p.description || '',
+              areaDesc: p.areaDesc || '',
+              effective: p.effective,
+              expires: p.expires,
+              severity: p.severity,
+              feature: f
+            });
+          });
+
+          this.updateUI();
+          this.updateAlertMarkers(document.getElementById('storm-layer').checked);
+          document.getElementById('last-update').textContent =
+            `Last updated: ${new Date().toLocaleTimeString()}`;
+        } catch (error) {
+          console.error('Failed to fetch alerts:', error);
+          this.showError('Failed to load alerts');
+        }
+      }
+
+      updateUI() {
+        // Update counts
+        document.getElementById('warning-count').textContent = this.alerts.warnings.length;
+        document.getElementById('watch-count').textContent = this.alerts.watches.length;
+        document.getElementById('hurricane-count').textContent = this.alerts.hurricanes.length;
+
+        // Update warnings tab
+        this.renderAlertTab('warnings', this.alerts.warnings);
+        this.renderAlertTab('watches', this.alerts.watches);
+        this.renderAlertTab('hurricanes', this.alerts.hurricanes);
+      }
+
+      renderAlertTab(type, alerts) {
+        const tabId = `${type}-tab`;
+        const tabElement = document.getElementById(tabId);
+
+        if (alerts.length === 0) {
+          tabElement.innerHTML = `
+            <div class="empty-state">
+              <i class="fas fa-${type === 'warnings' ? 'shield' : type === 'watches' ? 'eye' : 'wind'}"></i>
+              <p>No ${type} in effect</p>
+            </div>
+          `;
+          return;
+        }
+
+        tabElement.innerHTML = alerts.map((alert, idx) => {
+          const style = this.eventStyle(alert.event || '');
+          const expires = alert.expires ? new Date(alert.expires).toLocaleTimeString() : '';
+          return `
+            <div class="alert-item ${type.slice(0, -1)}" data-idx="${idx}">
+              <div class="alert-item-type">${style.icon} ${alert.event || this.getAlertBadge(type)}</div>
+              <div class="alert-item-title">${alert.areaDesc || alert.title}</div>
+              ${expires ? `<div class="alert-item-time">Expires: ${expires}</div>` : ''}
+            </div>
+          `;
+        }).join('');
+
+        tabElement.querySelectorAll('.alert-item').forEach(item => {
+          item.addEventListener('click', () => {
+            const idx = parseInt(item.dataset.idx);
+            this.showAlertDetail(alerts[idx]);
+          });
+        });
+      }
+
+      getAlertBadge(type) {
+        const badges = {
+          warnings: '⚠️ WARNING',
+          watches: '👁️ WATCH',
+          hurricanes: '🌀 HURRICANE'
+        };
+        return badges[type] || 'ALERT';
+      }
+
+      businessAction(event) {
+        const e = (event || '').toLowerCase();
+        if (/flood/.test(e)) {
+          return { icon: '📋', text: 'Pre-position field adjusters. Flag commercial property and ag clients with flood exposure in the affected area for proactive outreach.' };
+        }
+        if (/tornado/.test(e)) {
+          return { icon: '🚨', text: 'Activate CAT response protocol. Alert field teams and monitor for reported damage in affected counties. Expect surge in commercial and residential claims.' };
+        }
+        if (/thunderstorm/.test(e)) {
+          return { icon: '⚡', text: 'Notify energy and utility clients of potential outages. Alert fleet and logistics operators — lightning risk extends 10+ miles from storm cell. Flag commercial rooftop and solar exposure for hail and wind damage.' };
+        }
+        if (/hurricane|tropical storm/.test(e)) {
+          return { icon: '🌀', text: 'Activate CAT bond and reinsurance review. Pre-position adjusters outside the cone. Notify commercial marine, property, and ag clients in the projected path immediately.' };
+        }
+        if (/wind/.test(e)) {
+          return { icon: '💨', text: 'Flag commercial rooftop, signage, and infrastructure clients in the affected area. Alert construction and energy sector accounts — elevated wind increases site and transmission risk.' };
+        }
+        if (/dust/.test(e)) {
+          return { icon: '🌫️', text: 'Alert fleet and logistics clients — near-zero visibility creates multi-vehicle incident risk. Notify commercial auto and cargo accounts in the corridor.' };
+        }
+        return null;
+      }
+
+      showAlertDetail(alert) {
+        const style = this.eventStyle(alert.event || '');
+        // Short summary — 2 sentences max
+        const raw = (alert.description || '').replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
+        const sentences = raw.match(/[^.!?]*[.!?]/g) || [];
+        const desc = sentences.slice(0, 2).join(' ').trim() || raw.substring(0, 120);
+        const expires = alert.expires ? new Date(alert.expires).toLocaleString() : 'N/A';
+        const action = this.businessAction(alert.event);
+        const actionHtml = action ? `
+          <div style="margin-top: 8px; padding: 7px 9px; background: #eff6ff; border-left: 3px solid #2563eb; border-radius: 0 4px 4px 0; font-size: 11px; line-height: 1.5; color: #1e3a5f;">
+            ${action.icon} ${action.text}
+          </div>` : '';
+        const content = `
+          <div style="max-width: 300px;">
+            <div style="font-size: 11px; font-weight: 700; color: ${style.color}; margin-bottom: 4px;">
+              ${style.icon} ${alert.event}
+            </div>
+            <h4 style="margin: 0 0 6px 0; font-size: 13px; font-weight: 600;">${alert.areaDesc}</h4>
+            <p style="margin: 0 0 4px 0; font-size: 11px; line-height: 1.5; color: #aaa;">${desc}</p>
+            ${actionHtml}
+            <div style="margin-top: 8px; font-size: 11px; color: #64748b;">Expires: ${expires}</div>
+          </div>
+        `;
+
+        // If the feature has geometry, pan to it; otherwise just show the popup
+        if (alert.feature?.geometry) {
+          const layer = L.geoJSON(alert.feature);
+          const center = layer.getBounds().getCenter();
+          this.map.setView(center, Math.max(this.map.getZoom(), 7));
+          L.popup().setLatLng(center).setContent(content).openOn(this.map);
+        } else {
+          this.showPopup(content);
+        }
+      }
+
+      updateAlertMarkers(show) {
+        this.alertLayers.forEach(l => this.map.removeLayer(l));
+        this.alertLayers = [];
+
+        if (!show) return;
+
+        const allAlerts = [
+          ...this.alerts.warnings,
+          ...this.alerts.watches,
+          ...this.alerts.hurricanes
+        ];
+
+        allAlerts.forEach(alert => {
+          const style = this.eventStyle(alert.event || '');
+          const feature = alert.feature;
+
+          if (feature?.geometry) {
+            const layer = L.geoJSON(feature, {
+              style: {
+                color: style.color,
+                fillColor: style.fillColor,
+                weight: 2,
+                opacity: 0.9,
+                fillOpacity: 0.25
+              },
+              pane: 'alertPane'
+            });
+            layer.on('click', () => this.showAlertDetail(alert));
+            layer.addTo(this.map);
+            this.alertLayers.push(layer);
+          }
+        });
+      }
+
+      switchTab(tab) {
+        // Update active tab button
+        document.querySelectorAll('.alert-tab').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.tab === tab);
+        });
+
+        // Update active content
+        document.querySelectorAll('.tab-content').forEach(content => {
+          content.classList.toggle('active', content.id === `${tab}-tab`);
+        });
+      }
+
+      // ── Meteomatics credentials (typed by the user; held server-side) ──
+      async setupAuth() {
+        const overlay = document.getElementById('loginOverlay');
+        const form = document.getElementById('loginForm');
+        const errEl = document.getElementById('loginError');
+        const submit = document.getElementById('loginSubmit');
+
+        document.getElementById('authBtn').addEventListener('click', async () => {
+          if (this.authenticated) {
+            await fetch('/api/credentials', { method: 'DELETE' });
+            this.onSignedOut();
+          } else {
+            this.showLogin();
+          }
+        });
+        document.getElementById('loginCancel').addEventListener('click', () => overlay.classList.remove('open'));
+
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          errEl.textContent = '';
+          submit.disabled = true;
+          submit.textContent = 'Checking…';
+          try {
+            const r = await fetch('/api/credentials', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                username: document.getElementById('mmUser').value.trim(),
+                password: document.getElementById('mmPass').value
+              })
+            });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(data.error || `Login failed (${r.status})`);
+            document.getElementById('mmPass').value = '';
+            overlay.classList.remove('open');
+            this.onSignedIn(data.user);
+          } catch (err) {
+            errEl.textContent = err.message;
+          } finally {
+            submit.disabled = false;
+            submit.textContent = 'Sign in';
+          }
+        });
+
+        try {
+          const s = await fetch('/api/credentials').then(r => r.json());
+          if (s.authenticated) return this.onSignedIn(s.user);
+        } catch (_) {}
+        this.showLogin();
+      }
+
+      showLogin(message) {
+        document.getElementById('loginError').textContent = message || '';
+        document.getElementById('loginOverlay').classList.add('open');
+        setTimeout(() => document.getElementById('mmUser').focus(), 50);
+      }
+
+      onSignedIn(user) {
+        this.authenticated = true;
+        document.getElementById('authBtnLabel').textContent = `Sign out (${user})`;
+        // (Re)load everything that needs Meteomatics access
+        ['precipitation', 'wind'].forEach(key => {
+          const l = this.weatherLayers[key];
+          if (!l) return;
+          if (this.activeLayers[key] && !this.map.hasLayer(l)) l.addTo(this.map);
+          else if (this.map.hasLayer(l)) l.redraw();
+        });
+        this.applyLayerOrder();
+        this.fetchSolarPower();
+      }
+
+      onSignedOut() {
+        this.authenticated = false;
+        document.getElementById('authBtnLabel').textContent = 'API Login';
+        Object.values(this.weatherLayers).forEach(l => {
+          if (l && this.map.hasLayer(l)) this.map.removeLayer(l);
+        });
+        clearTimeout(this.solarTimer);
+        document.getElementById('solar-card-body').innerHTML =
+          '<div class="solar-region"><span class="solar-region-name" style="color:#94a3b8;">Sign in to load</span></div>';
+        this.showLogin();
+      }
+
+      initWeatherLayers() {
+        // Create TileLayer.WMS for Meteomatics weather data
+        // Using authenticated WMS endpoint
+        const precipLayer = L.tileLayer.wms('/api/wms', {
+          layers: 'precip_1h:mm',
+          styles: '',
+          format: 'image/png',
+          transparent: true,
+          version: '1.3.0',
+          attribution: 'Meteomatics',
+          opacity: 0.65,
+          pane: 'precipPane',
+          source: 'mm-us1k'
+        });
+
+        const windLayer = L.tileLayer.wms('/api/wms', {
+          layers: 'wind_speed_10m:kmh',
+          styles: '',
+          format: 'image/png',
+          transparent: true,
+          version: '1.3.0',
+          attribution: 'Meteomatics',
+          opacity: 0.65,
+          pane: 'windPane',
+          source: 'mm-us1k'
+        });
+
+        this.weatherLayers.precipitation = precipLayer;
+        this.weatherLayers.wind = windLayer;
+
+        // Weather layers are added to the map in onSignedIn(), once the user has
+        // supplied their Meteomatics credentials.
+      }
+
+      setModel(model) {
+        this.weatherModel = model;
+
+        ['precipitation', 'wind'].forEach(key => {
+          const old = this.weatherLayers[key];
+          if (!old) return;
+          const wasActive = this.map.hasLayer(old);
+          this.map.removeLayer(old);
+
+          // Strip any existing source from old options, then apply new one
+          const { source: _old, ...baseOptions } = old.options;
+          const opts = model === 'mix' ? baseOptions : { ...baseOptions, source: model };
+
+          this.weatherLayers[key] = L.tileLayer.wms('/api/wms', opts);
+          if (wasActive) this.weatherLayers[key].addTo(this.map);
+        });
+
+        // Euro 1k only covers Europe — pan there; US models pan back to CONUS
+        if (model === 'mm-euro1k') {
+          this.map.setView([52, 15], 4);
+        } else if (model === 'mix' || model === 'mm-us1k') {
+          this.map.setView([39.8283, -98.5795], 4);
+        }
+
+        this.applyLayerOrder();
+      }
+
+      applyLayerOrder() {
+        // items[0] = top of list = highest z-index (rendered on top)
+        const base = 210;
+        const n = this.layerOrder.length;
+        this.layerOrder.forEach((key, i) => {
+          const z = base + (n - 1 - i) * 10;
+          const paneMap = {
+            precipitation: 'precipPane',
+            wind: 'windPane',
+            storms: 'alertPane',
+            solar: 'solarPane',
+          };
+          const el = this.map.getPane(paneMap[key]);
+          if (el) el.style.zIndex = z;
+        });
+      }
+
+      initDragOrder() {
+        const list = document.getElementById('layer-order-list');
+        let dragEl = null;
+
+        list.addEventListener('dragstart', e => {
+          dragEl = e.target.closest('[data-layer]');
+          if (!dragEl) return;
+          setTimeout(() => dragEl.classList.add('dragging'), 0);
+        });
+
+        list.addEventListener('dragend', () => {
+          if (dragEl) dragEl.classList.remove('dragging');
+          list.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+          this.layerOrder = [...list.querySelectorAll('[data-layer]')].map(el => el.dataset.layer);
+          this.applyLayerOrder();
+          dragEl = null;
+        });
+
+        list.addEventListener('dragover', e => {
+          e.preventDefault();
+          const target = e.target.closest('[data-layer]');
+          list.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+          if (!target || target === dragEl) return;
+          const mid = target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
+          if (e.clientY < mid) {
+            list.insertBefore(dragEl, target);
+          } else {
+            list.insertBefore(dragEl, target.nextSibling);
+          }
+          target.classList.add('drag-over');
+        });
+
+        // Prevent checkbox clicks from triggering drag
+        list.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+          cb.addEventListener('mousedown', e => e.stopPropagation());
+        });
+      }
+
+      toggleLayer(layer, enabled) {
+        this.activeLayers[layer] = enabled;
+
+        // Weather layers need Meteomatics credentials; prompt, and add on sign-in
+        if (enabled && !this.authenticated && (layer === 'precipitation' || layer === 'wind')) {
+          this.showLogin('Sign in with your Meteomatics credentials to show weather layers.');
+          return;
+        }
+
+        if (layer === 'precipitation') {
+          if (enabled && !this.map.hasLayer(this.weatherLayers.precipitation)) {
+            this.weatherLayers.precipitation.addTo(this.map);
+          } else if (!enabled && this.map.hasLayer(this.weatherLayers.precipitation)) {
+            this.map.removeLayer(this.weatherLayers.precipitation);
+          }
+        } else if (layer === 'wind') {
+          if (enabled && !this.map.hasLayer(this.weatherLayers.wind)) {
+            this.weatherLayers.wind.addTo(this.map);
+          } else if (!enabled && this.map.hasLayer(this.weatherLayers.wind)) {
+            this.map.removeLayer(this.weatherLayers.wind);
+          }
+        } else if (layer === 'storms') {
+          this.updateAlertMarkers(enabled);
+        } else if (layer === 'solar') {
+          this.solarMarkers.forEach(m => {
+            if (enabled) m.addTo(this.map);
+            else this.map.removeLayer(m);
+          });
+        }
+      }
+
+      showPopup(content) {
+        const popup = L.popup()
+          .setLatLng(this.map.getCenter())
+          .setContent(content)
+          .openOn(this.map);
+      }
+
+      showError(message) {
+        const tab = document.querySelector('.tab-content.active');
+        if (tab) {
+          tab.innerHTML = `
+            <div class="empty-state">
+              <i class="fas fa-exclamation-circle" style="color: #ef4444;"></i>
+              <p>${message}</p>
+            </div>
+          `;
+        }
+      }
+
+      async initSolarLayer() {
+        try {
+          const data = await fetch('/api/solar-locations').then(r => r.json());
+          this.solarMarkers = data.map(farm => {
+            const radius = Math.max(6, Math.min(18, farm.mw / 50));
+            const marker = L.circleMarker([farm.lat, farm.lon], {
+              radius,
+              color: '#fbbf24',
+              fillColor: '#fbbf24',
+              fillOpacity: 0.25,
+              weight: 1.5,
+              pane: 'solarPane',
+            });
+            marker.bindTooltip(
+              `<strong>${farm.n}</strong><br>${farm.st} · ${farm.mw} MW AC`,
+              { direction: 'top', offset: [0, -radius] }
+            );
+            return marker;
+          });
+        } catch (err) {
+          console.error('Solar layer init failed:', err);
+        }
+      }
+
+      async fetchSolarPower() {
+        const body = document.getElementById('solar-card-body');
+        const timeEl = document.getElementById('solar-card-time');
+        try {
+          const resp = await fetch('/api/solar-power');
+          if (resp.status === 401) { this.onSignedOut(); return; }
+          const data = await resp.json();
+          const t = new Date(data.timestamp);
+          timeEl.textContent = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+          body.innerHTML = data.results.map((r, i) => {
+            const cf = r.cf ?? '--';
+            const cfClass = r.cf == null ? '' : r.cf >= 50 ? 'high' : r.cf >= 20 ? 'medium' : 'low';
+            const isTop = i === 0 && r.cf != null && r.cf > 0;
+            return `
+              <div class="solar-region${isTop ? ' top' : ''}">
+                <span class="solar-region-name">${r.name}</span>
+                <span class="solar-region-cf ${cfClass}">${cf}${r.cf != null ? '%' : ''}</span>
+              </div>`;
+          }).join('');
+
+          // Refresh every 30 minutes
+          clearTimeout(this.solarTimer);
+          this.solarTimer = setTimeout(() => this.fetchSolarPower(), 30 * 60 * 1000);
+        } catch (err) {
+          console.error('Solar power fetch failed:', err);
+          body.innerHTML = `<div class="solar-region"><span class="solar-region-name" style="color:#ef4444;">Unavailable</span></div>`;
+        }
+      }
+    }
+
+    // Initialize when DOM is ready
+    document.addEventListener('DOMContentLoaded', () => {
+      new SevereWeatherMap();
+    });
+  </script>
+</body>
+</html>

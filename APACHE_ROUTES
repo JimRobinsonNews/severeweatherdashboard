@@ -1,0 +1,4 @@
+# Public Apache path -> Docker host port. The pipeline requires `/` to be mapped.
+# This is a single-service app: the Express process serves both the dashboard and
+# /api/* on the same port, so only the frontend is exposed. Do NOT add /api/=API_PORT.
+/=FRONTEND_PORT

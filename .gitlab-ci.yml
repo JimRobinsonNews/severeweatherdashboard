@@ -1,0 +1,2 @@
+include:
+  - component: '$CI_SERVER_FQDN/mm-experimental-ai-solutions/components/mm-citizen-devs-cicd-pipeline-component/pipeline@master'
